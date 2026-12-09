@@ -157,6 +157,9 @@ interface SwipeableProjectCardProps {
   onRequestDelete: (project: Project) => void;
 }
 
+/**
+ * Sağa veya sola kaydırıldığında çöp kutusu açılan proje kartı bileşeni
+ */
 const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
   project,
   isSelected,
@@ -210,11 +213,18 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
     if (!isDragging) return;
     setIsDragging(false);
 
-    if (movedRef.current < 8 && baseOffsetRef.current === 0) {
-      onSelect(project.id);
+    // Kaydırma yapılmadan tıklandıysa: açıksa kapat, kapalıysa projeyi seç
+    if (movedRef.current < 8) {
+      if (baseOffsetRef.current !== 0) {
+        setOffsetX(0);
+        onOpenChange(null);
+      } else {
+        onSelect(project.id);
+      }
       return;
     }
 
+    // Tam kaydırmada doğrudan silme onayını aç
     if (Math.abs(offsetX) >= 135) {
       setOffsetX(0);
       onOpenChange(null);
@@ -222,6 +232,7 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
       return;
     }
 
+    // Yarı kaydırmada çöp kutusu butonunu açık tut
     if (offsetX <= -45) {
       setOffsetX(-88);
       onOpenChange(project.id);
