@@ -181,7 +181,6 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
   const isHorizontalRef = useRef<boolean | null>(null);
   const movedRef = useRef<number>(0);
 
-  // Başka kart açıldığında bu kartı kapat
   useEffect(() => {
     if (!isOpen && !isDragging) {
       setOffsetX(0);
@@ -219,13 +218,11 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
     if (!isDragging) return;
     setIsDragging(false);
 
-    // Kaydırma yoksa tıklama olarak kabul et ve projeyi seç
     if (movedRef.current < 8 && baseOffsetRef.current === 0) {
       onSelect(project.id);
       return;
     }
 
-    // Çok fazla çekildiyse doğrudan silme onayını aç
     if (Math.abs(offsetX) >= 135) {
       setOffsetX(0);
       onOpenChange(null);
@@ -233,7 +230,6 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
       return;
     }
 
-    // Sola (-45px) veya sağa (+45px) çekildiyse çöp kutusunu açık bırak
     if (offsetX <= -45) {
       setOffsetX(-88);
       onOpenChange(project.id);
@@ -305,13 +301,15 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
           if (isDragging) handleDragEnd();
         }}
         style={{
-          transform: `translateX(${offsetX}px)`,
+          transform: 'translateX(' + offsetX + 'px)',
           transition: isDragging ? 'none' : 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
           touchAction: 'pan-y',
         }}
-        className={`relative z-10 bg-gray-800 border ${
-          isSelected ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-700/80'
-        } rounded-2xl p-4 cursor-grab active:cursor-grabbing`}
+        className={
+          'relative z-10 bg-gray-800 border ' +
+          (isSelected ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-700/80') +
+          ' rounded-2xl p-4 cursor-grab active:cursor-grabbing'
+        }
       >
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1 flex-1 min-w-0">
@@ -375,8 +373,8 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
             </div>
             <div className="w-full h-1.5 bg-gray-900 rounded-full overflow-hidden">
               <div
-                className={`h-full ${isCompleted ? 'bg-gray-500' : 'bg-blue-500'} rounded-full`}
-                style={{ width: `${project.progress}%` }}
+                className={'h-full ' + (isCompleted ? 'bg-gray-500' : 'bg-blue-500') + ' rounded-full'}
+                style={{ width: project.progress + '%' }}
               />
             </div>
           </div>
@@ -405,18 +403,15 @@ export default function App() {
     return DEFAULT_STATE;
   });
 
-  // Tarih ve Filtre State'leri
   const [reportDate, setReportDate] = useState<string>(getTodayISO());
   const [tsDate, setTsDate] = useState<string>(getTodayISO());
   const [selectedCompanyFilter, setSelectedCompanyFilter] = useState<string>('ALL');
   const [selectedTeamFilter, setSelectedTeamFilter] = useState<string>('ALL');
 
-  // Açık kaydırılmış kart & Silme Onay State'leri
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
   const [lastDeleted, setLastDeleted] = useState<{ project: Project; index: number } | null>(null);
 
-  // Modal State'leri
   const [showProjectModal, setShowProjectModal] = useState<boolean>(false);
   const [newProjName, setNewProjName] = useState<string>('');
   const [newProjLoc, setNewProjLoc] = useState<string>('');
@@ -431,11 +426,9 @@ export default function App() {
   const [categoryModalType, setCategoryModalType] = useState<'company' | 'team' | null>(null);
   const [newCategoryName, setNewCategoryName] = useState<string>('');
 
-  // Bildirim (Toast) State'i
   const [toast, setToast] = useState<{ message: string; canUndo: boolean } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // LocalStorage Senkronizasyonu
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -465,7 +458,7 @@ export default function App() {
       return;
     }
     const created: Project = {
-      id: `proj-${Date.now()}`,
+      id: 'proj-' + Date.now(),
       name: newProjName.trim(),
       location: newProjLoc.trim() || 'Belirtilmedi',
       status: newProjStatus,
@@ -543,7 +536,7 @@ export default function App() {
   // ==========================================
   // GÜNLÜK RAPOR & EKSİ SICAKLIK İŞLEMLERİ
   // ==========================================
-  const reportKey = `${state.activeProjectId || 'default'}_${reportDate}`;
+  const reportKey = (state.activeProjectId || 'default') + '_' + reportDate;
   const currentReport: DailyReport = state.reports[reportKey] || {
     weather: '🥶 Ayaz / Don',
     tempDay: '-2',
@@ -566,21 +559,20 @@ export default function App() {
     }));
   };
 
-  // Klavyeden doğrudan eksi (-) değer yazmaya izin veren temizleyici
   const sanitizeTemperatureInput = (raw: string): string => {
     let cleaned = raw.replace(/,/g, '.').replace(/[^0-9.-]/g, '');
     const startsWithMinus = cleaned.startsWith('-');
     cleaned = cleaned.replace(/-/g, '');
     const parts = cleaned.split('.');
     if (parts.length > 2) {
-      cleaned = `${parts[0]}.${parts.slice(1).join('')}`;
+      cleaned = parts[0] + '.' + parts.slice(1).join('');
     }
     return (startsWithMinus ? '-' : '') + cleaned;
   };
 
   const toggleTemperatureSign = (field: 'tempDay' | 'tempNight') => {
     const val = currentReport[field].trim();
-    const toggled = val.startsWith('-') ? val.substring(1) : `-${val}`;
+    const toggled = val.startsWith('-') ? val.substring(1) : '-' + val;
     updateReportField(field, toggled);
   };
 
@@ -598,19 +590,23 @@ export default function App() {
 
   const handleCopyReport = () => {
     const text = [
-      `📋 GÜNLÜK SAHA RAPORU`,
-      `🏗️ Proje: ${activeProject ? activeProject.name : 'Şantiye Raporu'}`,
-      `📅 Tarih: ${reportDate}`,
-      `🌡️ Hava / Sıcaklık: ${currentReport.weather} | Gündüz: ${currentReport.tempDay || '-'}°C / Gece: ${
-        currentReport.tempNight || '-'
-      }°C`,
-      ``,
-      `✅ Yapılan İmalatlar:`,
+      '📋 GÜNLÜK SAHA RAPORU',
+      '🏗️ Proje: ' + (activeProject ? activeProject.name : 'Şantiye Raporu'),
+      '📅 Tarih: ' + reportDate,
+      '🌡️ Hava / Sıcaklık: ' +
+        currentReport.weather +
+        ' | Gündüz: ' +
+        (currentReport.tempDay || '-') +
+        '°C / Gece: ' +
+        (currentReport.tempNight || '-') +
+        '°C',
+      '',
+      '✅ Yapılan İmalatlar:',
       currentReport.done || 'Belirtilmedi',
-      ``,
-      `📌 Planlanan İşler:`,
+      '',
+      '📌 Planlanan İşler:',
       currentReport.planned || 'Belirtilmedi',
-      currentReport.notes ? `\n⚠️ Notlar: ${currentReport.notes}` : '',
+      currentReport.notes ? '\n⚠️ Notlar: ' + currentReport.notes : '',
     ]
       .filter(Boolean)
       .join('\n');
@@ -708,7 +704,7 @@ export default function App() {
       return;
     }
     const created: Worker = {
-      id: `w-${Date.now()}`,
+      id: 'w-' + Date.now(),
       name: newWorkerName.trim(),
       role: newWorkerRole.trim() || 'Saha Personeli',
       company: newWorkerCompany || state.companies[0],
@@ -831,31 +827,34 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setState((prev) => ({ ...prev, portfolioFilter: 'all' }))}
-                className={`py-2 text-xs font-semibold rounded-lg transition ${
-                  state.portfolioFilter === 'all' ? 'bg-gray-700 text-white shadow' : 'text-gray-400 hover:text-white'
-                }`}
+                className={
+                  'py-2 text-xs font-semibold rounded-lg transition ' +
+                  (state.portfolioFilter === 'all' ? 'bg-gray-700 text-white shadow' : 'text-gray-400 hover:text-white')
+                }
               >
                 Tümü ({state.projects.length})
               </button>
               <button
                 type="button"
                 onClick={() => setState((prev) => ({ ...prev, portfolioFilter: 'active' }))}
-                className={`py-2 text-xs font-semibold rounded-lg transition ${
-                  state.portfolioFilter === 'active'
+                className={
+                  'py-2 text-xs font-semibold rounded-lg transition ' +
+                  (state.portfolioFilter === 'active'
                     ? 'bg-gray-700 text-white shadow'
-                    : 'text-gray-400 hover:text-white'
-                }`}
+                    : 'text-gray-400 hover:text-white')
+                }
               >
                 Devam Eden ({state.projects.filter((p) => p.status === 'active').length})
               </button>
               <button
                 type="button"
                 onClick={() => setState((prev) => ({ ...prev, portfolioFilter: 'completed' }))}
-                className={`py-2 text-xs font-semibold rounded-lg transition ${
-                  state.portfolioFilter === 'completed'
+                className={
+                  'py-2 text-xs font-semibold rounded-lg transition ' +
+                  (state.portfolioFilter === 'completed'
                     ? 'bg-gray-700 text-white shadow'
-                    : 'text-gray-400 hover:text-white'
-                }`}
+                    : 'text-gray-400 hover:text-white')
+                }
               >
                 Eski İşler ({state.projects.filter((p) => p.status === 'completed').length})
               </button>
@@ -1330,33 +1329,36 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => handleSetAttendance(worker.id, 1)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                              rec.status === 1
+                            className={
+                              'px-3 py-1.5 rounded-xl text-xs font-bold transition ' +
+                              (rec.status === 1
                                 ? 'bg-emerald-600 text-white shadow'
-                                : 'bg-gray-900 text-gray-400 hover:text-white border border-gray-700'
-                            }`}
+                                : 'bg-gray-900 text-gray-400 hover:text-white border border-gray-700')
+                            }
                           >
                             Tam (1.0)
                           </button>
                           <button
                             type="button"
                             onClick={() => handleSetAttendance(worker.id, 0.5)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                              rec.status === 0.5
+                            className={
+                              'px-3 py-1.5 rounded-xl text-xs font-bold transition ' +
+                              (rec.status === 0.5
                                 ? 'bg-amber-600 text-white shadow'
-                                : 'bg-gray-900 text-gray-400 hover:text-white border border-gray-700'
-                            }`}
+                                : 'bg-gray-900 text-gray-400 hover:text-white border border-gray-700')
+                            }
                           >
                             Yarım (0.5)
                           </button>
                           <button
                             type="button"
                             onClick={() => handleSetAttendance(worker.id, 0)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                              rec.status === 0
+                            className={
+                              'px-3 py-1.5 rounded-xl text-xs font-bold transition ' +
+                              (rec.status === 0
                                 ? 'bg-red-600 text-white shadow'
-                                : 'bg-gray-900 text-gray-400 hover:text-white border border-gray-700'
-                            }`}
+                                : 'bg-gray-900 text-gray-400 hover:text-white border border-gray-700')
+                            }
                           >
                             Yok (0)
                           </button>
@@ -1398,9 +1400,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setState((prev) => ({ ...prev, activeTab: 'portfolio' }))}
-            className={`flex flex-col items-center justify-center py-2 rounded-xl transition ${
-              state.activeTab === 'portfolio' ? 'text-blue-400' : 'text-gray-400 hover:text-gray-200'
-            }`}
+            className={
+              'flex flex-col items-center justify-center py-2 rounded-xl transition ' +
+              (state.activeTab === 'portfolio' ? 'text-blue-400' : 'text-gray-400 hover:text-gray-200')
+            }
           >
             <svg className="w-6 h-6 mb-0.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
               <path
@@ -1415,9 +1418,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setState((prev) => ({ ...prev, activeTab: 'report' }))}
-            className={`flex flex-col items-center justify-center py-2 rounded-xl transition ${
-              state.activeTab === 'report' ? 'text-blue-400' : 'text-gray-400 hover:text-gray-200'
-            }`}
+            className={
+              'flex flex-col items-center justify-center py-2 rounded-xl transition ' +
+              (state.activeTab === 'report' ? 'text-blue-400' : 'text-gray-400 hover:text-gray-200')
+            }
           >
             <svg className="w-6 h-6 mb-0.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
               <path
@@ -1432,9 +1436,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setState((prev) => ({ ...prev, activeTab: 'timesheet' }))}
-            className={`flex flex-col items-center justify-center py-2 rounded-xl transition ${
-              state.activeTab === 'timesheet' ? 'text-blue-400' : 'text-gray-400 hover:text-gray-200'
-            }`}
+            className={
+              'flex flex-col items-center justify-center py-2 rounded-xl transition ' +
+              (state.activeTab === 'timesheet' ? 'text-blue-400' : 'text-gray-400 hover:text-gray-200')
+            }
           >
             <svg className="w-6 h-6 mb-0.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
               <path
