@@ -47,7 +47,7 @@ interface AppState {
   reports: Record<string, DailyReport>;
 }
 
-const STORAGE_KEY = 'pmpp_ukurtcu_v2';
+const STORAGE_KEY = 'pmpp_ukurtcu_v3';
 
 function getTodayISO(): string {
   const now = new Date();
