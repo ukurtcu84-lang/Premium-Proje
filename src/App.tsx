@@ -47,7 +47,7 @@ interface AppState {
   reports: Record<string, DailyReport>;
 }
 
-const STORAGE_KEY = 'pmpp_ukurtcu_v3';
+const STORAGE_KEY = 'pmpp_ukurtcu_v4';
 
 function getTodayISO(): string {
   const now = new Date();
@@ -238,7 +238,7 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
 
   return (
     <div className="relative overflow-hidden rounded-2xl select-none">
-      {/* Sağa veya sola çekince açılan çöp kutusu katmanı */}
+      {/* Sağa veya sola çekince açılan kırmızı çöp kutusu katmanı */}
       <div className="absolute inset-0 bg-gradient-to-r from-red-600 via-red-700 to-red-600 flex items-center justify-between px-5 rounded-2xl">
         <button
           type="button"
