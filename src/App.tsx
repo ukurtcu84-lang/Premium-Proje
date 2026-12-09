@@ -1722,4 +1722,5 @@ export default function App() {
 }
 
 export { App };
+export default App;
 ```
