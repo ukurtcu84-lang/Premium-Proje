@@ -390,7 +390,7 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
 // ==========================================
 // 3. ANA UYGULAMA BİLEŞENİ (APP)
 // ==========================================
-export function App() {
+export default function App() {
   const [state, setState] = useState<AppState>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -1721,5 +1721,5 @@ export function App() {
   );
 }
 
-export default App;
+export { App };
 ```
