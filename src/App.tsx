@@ -1,4 +1,4 @@
-```react
+react
 import React, {
   Component,
   useCallback,
