@@ -1,33 +1,23 @@
 react
-import React, {
-  Component,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import React, { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /* ============================================================================
- * 1. HATA SINIRI (ERROR BOUNDARY)
- * Beklenmeyen çalışma zamanı hatalarında beyaz ekran oluşmasını önler.
+ * 1. HATA SINIRI (ERROR BOUNDARY) VE MOBİL HATA GÖSTERİCİ
  * ============================================================================ */
 
 interface ErrorBoundaryState {
   hasError: boolean;
   errorMessage: string;
+  runtimeError: string | null;
 }
 
-class AppErrorBoundary extends Component<
-  { children: React.ReactNode },
-  ErrorBoundaryState
-> {
+class AppErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBoundaryState> {
   constructor(props: { children: React.ReactNode }) {
     super(props);
-    this.state = { hasError: false, errorMessage: '' };
+    this.state = { hasError: false, errorMessage: '', runtimeError: null };
   }
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+  static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return {
       hasError: true,
       errorMessage: error?.message || 'Beklenmeyen bir hata oluştu.',
@@ -38,50 +28,66 @@ class AppErrorBoundary extends Component<
     console.error('PMPP Saha ErrorBoundary:', error, info);
   }
 
+  componentDidMount(): void {
+    window.addEventListener('error', this.handleWindowError);
+    window.addEventListener('unhandledrejection', this.handleUnhandledRejection);
+  }
+
+  componentWillUnmount(): void {
+    window.removeEventListener('error', this.handleWindowError);
+    window.removeEventListener('unhandledrejection', this.handleUnhandledRejection);
+  }
+
+  handleWindowError = (event: ErrorEvent): void => {
+    const msg = event?.message || '';
+    if (!msg || msg.includes('ResizeObserver loop')) return;
+    this.setState({ runtimeError: msg });
+  };
+
+  handleUnhandledRejection = (event: PromiseRejectionEvent): void => {
+    const reason = event?.reason;
+    const msg = typeof reason === 'string' ? reason : reason?.message || '';
+    if (!msg) return;
+    this.setState({ runtimeError: msg });
+  };
+
   handleReload = (): void => {
-    this.setState({ hasError: false, errorMessage: '' });
+    this.setState({ hasError: false, errorMessage: '', runtimeError: null });
   };
 
   handleClearAndReset = (): void => {
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch {
-      // Depolama erişim hatası sessizce yoksayılır
+      // Depolama erişim hatası yoksayılır
     }
-    this.setState({ hasError: false, errorMessage: '' });
     window.location.reload();
   };
 
   render(): React.ReactNode {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-gray-950 text-gray-100 flex items-center justify-center p-6">
-          <div className="w-full max-w-md bg-gray-900 border border-red-500/30 rounded-2xl p-6 space-y-4 shadow-2xl">
-            <div className="w-12 h-12 rounded-2xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 text-2xl">
-              !
-            </div>
-            <h1 className="text-lg font-bold text-white">
-              Bir sorun oluştu
-            </h1>
-            <p className="text-sm text-gray-400 leading-relaxed">
-              Uygulama beklenmeyen bir hata ile karşılaştı. Kayıtlarınız yerel
-              bellekte korunmaktadır.
+        <div className="min-h-screen bg-gray-900 text-gray-100 flex items-center justify-center p-6">
+          <div className="w-full max-w-md bg-gray-800 border border-red-500/40 rounded-2xl p-6 space-y-4 shadow-2xl">
+            <h1 className="text-lg font-bold text-white">Bir sorun oluştu</h1>
+            <p className="text-sm text-gray-300">
+              Uygulama beklenmeyen bir hata ile karşılaştı. Kayıtlarınız yerel bellekte korunur.
             </p>
-            <div className="text-xs font-mono text-red-300 bg-red-950/40 border border-red-900/50 rounded-xl p-3 break-words">
+            <div className="text-xs font-mono text-red-200 bg-red-900/40 border border-red-700/50 rounded-xl p-3 break-words">
               {this.state.errorMessage}
             </div>
-            <div className="flex gap-2.5 pt-1">
+            <div className="flex gap-2">
               <button
                 type="button"
                 onClick={this.handleReload}
-                className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition"
+                className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold"
               >
                 Tekrar Dene
               </button>
               <button
                 type="button"
                 onClick={this.handleClearAndReset}
-                className="flex-1 py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm font-semibold border border-gray-700 transition"
+                className="flex-1 py-2.5 rounded-xl bg-gray-700 hover:bg-gray-600 text-white text-sm font-semibold"
               >
                 Verileri Sıfırla
               </button>
@@ -90,12 +96,29 @@ class AppErrorBoundary extends Component<
         </div>
       );
     }
-    return this.props.children;
+
+    return (
+      <>
+        {this.state.runtimeError && (
+          <div className="fixed top-2 inset-x-2 z-[60] max-w-2xl mx-auto bg-red-900/95 border border-red-500 text-white text-xs rounded-xl p-3 flex items-start justify-between gap-2 shadow-xl">
+            <span className="break-words font-mono">Hata: {this.state.runtimeError}</span>
+            <button
+              type="button"
+              onClick={() => this.setState({ runtimeError: null })}
+              className="px-2 py-0.5 rounded bg-red-800 font-bold flex-shrink-0"
+            >
+              Kapat
+            </button>
+          </div>
+        )}
+        {this.props.children}
+      </>
+    );
   }
 }
 
 /* ============================================================================
- * 2. VERİ TİPLERİ VE ARAYÜZLER
+ * 2. VERİ TİPLERİ
  * ============================================================================ */
 
 type TabType = 'portfolio' | 'report' | 'timesheet';
@@ -142,13 +165,12 @@ interface AppState {
   companies: string[];
   teams: string[];
   workers: Worker[];
-  /** Anahtar formatı: `${projectId}_${YYYY-MM-DD}` */
+  /** Anahtar formatı: projectId_YYYY-MM-DD */
   attendance: Record<string, Record<string, AttendanceRecord>>;
-  /** Anahtar formatı: `${projectId}_${YYYY-MM-DD}` */
+  /** Anahtar formatı: projectId_YYYY-MM-DD */
   reports: Record<string, DailyReport>;
 }
 
-/** Geri al (Undo) işlemi için silinen proje veya personel anlık görüntüsü */
 type DeletedSnapshot =
   | {
       type: 'project';
@@ -209,10 +231,7 @@ function getCurrentMonthISO(): string {
 
 function formatMonthYearTR(date = new Date()): string {
   try {
-    const formatted = new Intl.DateTimeFormat('tr-TR', {
-      month: 'long',
-      year: 'numeric',
-    }).format(date);
+    const formatted = new Intl.DateTimeFormat('tr-TR', { month: 'long', year: 'numeric' }).format(date);
     return formatted.charAt(0).toLocaleUpperCase('tr-TR') + formatted.slice(1);
   } catch {
     return date.toISOString().slice(0, 7);
@@ -221,8 +240,7 @@ function formatMonthYearTR(date = new Date()): string {
 
 function formatDateTR(isoDate: string): string {
   const parts = isoDate.split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}.${parts[1]}.${parts[0]}`;
+  return parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : isoDate;
 }
 
 function normalizeTR(value: string): string {
@@ -285,59 +303,24 @@ const DEFAULT_STATE: AppState = {
     'Teknik Ofis & Yönetim',
   ],
   workers: [
-    {
-      id: 'w-1',
-      name: 'Mehmet Kaya',
-      role: 'Kalıpçı Kalfası',
-      company: 'Kuzey Kalıp & Demir Taşeron',
-      team: 'Kalıpçı Ekibi',
-    },
-    {
-      id: 'w-2',
-      name: 'Hasan Demir',
-      role: 'Demirci Ustası',
-      company: 'Kuzey Kalıp & Demir Taşeron',
-      team: 'Demirci Ekibi',
-    },
-    {
-      id: 'w-3',
-      name: 'Ali Öztürk',
-      role: 'Saha Mühendisi',
-      company: 'Ukurtcu İnşaat (Ana Yüklenici)',
-      team: 'Teknik Ofis & Yönetim',
-    },
-    {
-      id: 'w-4',
-      name: 'Mustafa Şahin',
-      role: 'Saha Operatörü',
-      company: 'Ukurtcu İnşaat (Ana Yüklenici)',
-      team: 'Beton & Saha Ekibi',
-    },
-    {
-      id: 'w-5',
-      name: 'Emre Yıldız',
-      role: 'Mekanik Ustası',
-      company: 'MekanikPro Tesisat Ltd.',
-      team: 'Mekanik / Elektrik Ekibi',
-    },
+    { id: 'w-1', name: 'Mehmet Kaya', role: 'Kalıpçı Kalfası', company: 'Kuzey Kalıp & Demir Taşeron', team: 'Kalıpçı Ekibi' },
+    { id: 'w-2', name: 'Hasan Demir', role: 'Demirci Ustası', company: 'Kuzey Kalıp & Demir Taşeron', team: 'Demirci Ekibi' },
+    { id: 'w-3', name: 'Ali Öztürk', role: 'Saha Mühendisi', company: 'Ukurtcu İnşaat (Ana Yüklenici)', team: 'Teknik Ofis & Yönetim' },
+    { id: 'w-4', name: 'Mustafa Şahin', role: 'Saha Operatörü', company: 'Ukurtcu İnşaat (Ana Yüklenici)', team: 'Beton & Saha Ekibi' },
+    { id: 'w-5', name: 'Emre Yıldız', role: 'Mekanik Ustası', company: 'MekanikPro Tesisat Ltd.', team: 'Mekanik / Elektrik Ekibi' },
   ],
   attendance: {},
   reports: {},
 };
 
 /* ============================================================================
- * 4. YARDIMCI FONKSİYONLAR (DOĞRULAMA, KOPYALAMA, CSV, SICAKLIK)
+ * 4. YARDIMCI FONKSİYONLAR
  * ============================================================================ */
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/**
- * localStorage veya JSON yedeğinden gelen veriyi doğrular ve güvenli biçimde
- * normalize eder. Bozuk alanlar uygulamayı çökertmek yerine varsayılana düşer.
- * Eski v4 formatındaki sadece tarih anahtarlı puantajları proje anahtarına taşır.
- */
 function validateAndNormalizeState(raw: unknown): AppState | null {
   if (!isPlainObject(raw)) return null;
 
@@ -347,137 +330,82 @@ function validateAndNormalizeState(raw: unknown): AppState | null {
   const activeTab: TabType = validTabs.includes(raw.activeTab as TabType)
     ? (raw.activeTab as TabType)
     : DEFAULT_STATE.activeTab;
-
-  const portfolioFilter: PortfolioFilterType = validFilters.includes(
-    raw.portfolioFilter as PortfolioFilterType
-  )
+  const portfolioFilter: PortfolioFilterType = validFilters.includes(raw.portfolioFilter as PortfolioFilterType)
     ? (raw.portfolioFilter as PortfolioFilterType)
     : DEFAULT_STATE.portfolioFilter;
 
-  // Projeleri doğrula
-  const rawProjects = Array.isArray(raw.projects)
-    ? raw.projects
-    : DEFAULT_STATE.projects;
-  const projects: Project[] = rawProjects
-    .filter(isPlainObject)
-    .map((p, idx) => {
-      const status: 'active' | 'completed' =
-        p.status === 'completed' ? 'completed' : 'active';
-      const progressNum =
-        typeof p.progress === 'number' && Number.isFinite(p.progress)
-          ? Math.max(0, Math.min(100, Math.round(p.progress)))
+  const rawProjects = Array.isArray(raw.projects) ? raw.projects : DEFAULT_STATE.projects;
+  const projects: Project[] = rawProjects.filter(isPlainObject).map((p, idx) => {
+    const status: 'active' | 'completed' = p.status === 'completed' ? 'completed' : 'active';
+    const progress =
+      typeof p.progress === 'number' && Number.isFinite(p.progress)
+        ? Math.max(0, Math.min(100, Math.round(p.progress)))
+        : status === 'completed'
+          ? 100
+          : 0;
+    return {
+      id: typeof p.id === 'string' && p.id.trim() ? p.id : `proj-restored-${idx}-${Date.now()}`,
+      name: typeof p.name === 'string' && p.name.trim() ? p.name.trim() : 'İsimsiz Proje',
+      location: typeof p.location === 'string' && p.location.trim() ? p.location.trim() : 'Belirtilmedi',
+      status,
+      progress,
+      dateRange:
+        typeof p.dateRange === 'string' && p.dateRange.trim()
+          ? p.dateRange.trim()
           : status === 'completed'
-            ? 100
-            : 0;
-      return {
-        id:
-          typeof p.id === 'string' && p.id.trim()
-            ? p.id
-            : `proj-restored-${idx}-${Date.now()}`,
-        name:
-          typeof p.name === 'string' && p.name.trim()
-            ? p.name.trim()
-            : 'İsimsiz Proje',
-        location:
-          typeof p.location === 'string' && p.location.trim()
-            ? p.location.trim()
-            : 'Belirtilmedi',
-        status,
-        progress: progressNum,
-        dateRange:
-          typeof p.dateRange === 'string' && p.dateRange.trim()
-            ? p.dateRange.trim()
-            : status === 'completed'
-              ? 'Tamamlandı'
-              : 'Devam Ediyor',
-      };
-    });
+            ? 'Tamamlandı'
+            : 'Devam Ediyor',
+    };
+  });
 
-  // Aktif proje ID'sini doğrula
-  const rawActiveId =
-    typeof raw.activeProjectId === 'string' ? raw.activeProjectId : null;
+  const rawActiveId = typeof raw.activeProjectId === 'string' ? raw.activeProjectId : null;
   const activeProjectId =
-    rawActiveId && projects.some((p) => p.id === rawActiveId)
-      ? rawActiveId
-      : projects[0]?.id || null;
+    rawActiveId && projects.some((p) => p.id === rawActiveId) ? rawActiveId : projects[0]?.id || null;
 
-  // Firmaları doğrula
-  const companiesRaw = Array.isArray(raw.companies)
-    ? raw.companies
-    : DEFAULT_STATE.companies;
-  const companies: string[] = Array.from(
+  const companies = Array.from(
     new Set(
-      companiesRaw
+      (Array.isArray(raw.companies) ? raw.companies : DEFAULT_STATE.companies)
         .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
         .map((c) => c.trim())
     )
   );
-  if (companies.length === 0) {
-    companies.push('Ana Yüklenici');
-  }
+  if (companies.length === 0) companies.push('Ana Yüklenici');
 
-  // Ekipleri doğrula
-  const teamsRaw = Array.isArray(raw.teams) ? raw.teams : DEFAULT_STATE.teams;
-  const teams: string[] = Array.from(
+  const teams = Array.from(
     new Set(
-      teamsRaw
+      (Array.isArray(raw.teams) ? raw.teams : DEFAULT_STATE.teams)
         .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
         .map((t) => t.trim())
     )
   );
-  if (teams.length === 0) {
-    teams.push('Genel Ekip');
-  }
+  if (teams.length === 0) teams.push('Genel Ekip');
 
-  // Personeli doğrula
-  const rawWorkers = Array.isArray(raw.workers)
-    ? raw.workers
-    : DEFAULT_STATE.workers;
+  const rawWorkers = Array.isArray(raw.workers) ? raw.workers : DEFAULT_STATE.workers;
   const workers: Worker[] = rawWorkers.filter(isPlainObject).map((w, idx) => {
-    const company =
-      typeof w.company === 'string' && w.company.trim()
-        ? w.company.trim()
-        : companies[0];
-    const team =
-      typeof w.team === 'string' && w.team.trim() ? w.team.trim() : teams[0];
+    const company = typeof w.company === 'string' && w.company.trim() ? w.company.trim() : companies[0];
+    const team = typeof w.team === 'string' && w.team.trim() ? w.team.trim() : teams[0];
     if (!companies.includes(company)) companies.push(company);
     if (!teams.includes(team)) teams.push(team);
-
     return {
-      id:
-        typeof w.id === 'string' && w.id.trim()
-          ? w.id
-          : `w-restored-${idx}-${Date.now()}`,
-      name:
-        typeof w.name === 'string' && w.name.trim()
-          ? w.name.trim()
-          : 'İsimsiz Personel',
-      role:
-        typeof w.role === 'string' && w.role.trim()
-          ? w.role.trim()
-          : 'Saha Personeli',
+      id: typeof w.id === 'string' && w.id.trim() ? w.id : `w-restored-${idx}-${Date.now()}`,
+      name: typeof w.name === 'string' && w.name.trim() ? w.name.trim() : 'İsimsiz Personel',
+      role: typeof w.role === 'string' && w.role.trim() ? w.role.trim() : 'Saha Personeli',
       company,
       team,
     };
   });
 
-  // Puantaj kayıtlarını doğrula ve v4 tarih anahtarlarını proje bazlı taşı
   const attendance: Record<string, Record<string, AttendanceRecord>> = {};
   const isoDateOnlyRegex = /^\d{4}-\d{2}-\d{2}$/;
   if (isPlainObject(raw.attendance)) {
     for (const [key, dayObj] of Object.entries(raw.attendance)) {
       if (!isPlainObject(dayObj)) continue;
-      const targetKey = isoDateOnlyRegex.test(key)
-        ? makeProjectDateKey(activeProjectId, key)
-        : key;
-      const normalizedDay: Record<string, AttendanceRecord> =
-        attendance[targetKey] ? { ...attendance[targetKey] } : {};
-
+      const targetKey = isoDateOnlyRegex.test(key) ? makeProjectDateKey(activeProjectId, key) : key;
+      const normalizedDay: Record<string, AttendanceRecord> = attendance[targetKey] ? { ...attendance[targetKey] } : {};
       for (const [workerId, rec] of Object.entries(dayObj)) {
         if (!isPlainObject(rec)) continue;
         const st = rec.status;
-        const status: AttendanceStatus =
-          st === 0 || st === 0.5 || st === 1 || st === null ? st : null;
+        const status: AttendanceStatus = st === 0 || st === 0.5 || st === 1 || st === null ? st : null;
         const ot =
           typeof rec.overtime === 'number' && Number.isFinite(rec.overtime)
             ? Math.max(0, Math.min(16, rec.overtime))
@@ -488,16 +416,12 @@ function validateAndNormalizeState(raw: unknown): AppState | null {
     }
   }
 
-  // Günlük raporları doğrula
   const reports: Record<string, DailyReport> = {};
   if (isPlainObject(raw.reports)) {
     for (const [key, rep] of Object.entries(raw.reports)) {
       if (!isPlainObject(rep)) continue;
       reports[key] = {
-        weather:
-          typeof rep.weather === 'string' && rep.weather.trim()
-            ? rep.weather
-            : EMPTY_REPORT.weather,
+        weather: typeof rep.weather === 'string' && rep.weather.trim() ? rep.weather : EMPTY_REPORT.weather,
         tempDay: typeof rep.tempDay === 'string' ? rep.tempDay : '',
         tempNight: typeof rep.tempNight === 'string' ? rep.tempNight : '',
         done: typeof rep.done === 'string' ? rep.done : '',
@@ -507,17 +431,7 @@ function validateAndNormalizeState(raw: unknown): AppState | null {
     }
   }
 
-  return {
-    activeTab,
-    portfolioFilter,
-    activeProjectId,
-    projects,
-    companies,
-    teams,
-    workers,
-    attendance,
-    reports,
-  };
+  return { activeTab, portfolioFilter, activeProjectId, projects, companies, teams, workers, attendance, reports };
 }
 
 function loadInitialState(): AppState {
@@ -533,12 +447,11 @@ function loadInitialState(): AppState {
       if (migrated) return migrated;
     }
   } catch {
-    // Bozuk veri veya erişim hatasında varsayılan verilerle devam et
+    // Bozuk veri veya erişim hatasında varsayılanlara dön
   }
   return DEFAULT_STATE;
 }
 
-/** Sıcaklık metnini temizler; eksi işareti ve ondalık nokta korunur */
 function sanitizeTemperatureInput(raw: string): string {
   let cleaned = raw.replace(/,/g, '.').replace(/[^0-9.-]/g, '');
   const startsWithMinus = cleaned.startsWith('-');
@@ -548,24 +461,21 @@ function sanitizeTemperatureInput(raw: string): string {
   return (startsWithMinus ? '-' : '') + cleaned;
 }
 
-/** Modern Clipboard API + eski tarayıcılar için execCommand yedeği */
 async function copyTextToClipboard(text: string): Promise<boolean> {
   if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
     try {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // Yedek yönteme geç
+      // Yedek yönteme düş
     }
   }
-
   try {
     const textArea = document.createElement('textarea');
     textArea.value = text;
     textArea.setAttribute('readonly', 'true');
     textArea.style.position = 'fixed';
     textArea.style.top = '-9999px';
-    textArea.style.left = '-9999px';
     document.body.appendChild(textArea);
     textArea.select();
     const ok = document.execCommand('copy');
@@ -576,12 +486,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-/** Dosya indirme yardımcısı (JSON ve CSV dışa aktarımı) */
-function downloadTextFile(
-  filename: string,
-  content: string,
-  mimeType: string
-): void {
+function downloadTextFile(filename: string, content: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -593,16 +498,12 @@ function downloadTextFile(
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Excel Türkçe yerel ayarı için noktalı virgül (;) kaçışlayıcı */
 function csvEscape(value: string | number): string {
   const str = String(value).replace(/\r?\n/g, ' ');
-  if (str.includes(';') || str.includes('"')) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
+  return str.includes(';') || str.includes('"') ? `"${str.replace(/"/g, '""')}"` : str;
 }
 
-function getAttendanceStatusLabel(status: AttendanceStatus): string {
+function getAttendanceLabel(status: AttendanceStatus): string {
   if (status === 1) return 'Tam Gün (1.0)';
   if (status === 0.5) return 'Yarım Gün (0.5)';
   if (status === 0) return 'Yok (0)';
@@ -610,74 +511,7 @@ function getAttendanceStatusLabel(status: AttendanceStatus): string {
 }
 
 /* ============================================================================
- * 5. SATIR İÇİ SVG İKONLAR (HARİCİ PAKET BAĞIMLILIĞI YOKTUR)
- * ============================================================================ */
-
-const Icon = {
-  Portfolio: ({ className = 'w-5 h-5' }: { className?: string }) => (
-    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-    </svg>
-  ),
-  Report: ({ className = 'w-5 h-5' }: { className?: string }) => (
-    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-    </svg>
-  ),
-  Timesheet: ({ className = 'w-5 h-5' }: { className?: string }) => (
-    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-    </svg>
-  ),
-  Trash: ({ className = 'w-5 h-5' }: { className?: string }) => (
-    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2.1} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-    </svg>
-  ),
-  Edit: ({ className = 'w-4 h-4' }: { className?: string }) => (
-    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-    </svg>
-  ),
-  Database: ({ className = 'w-4 h-4' }: { className?: string }) => (
-    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
-    </svg>
-  ),
-  Reset: ({ className = 'w-4 h-4' }: { className?: string }) => (
-    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-    </svg>
-  ),
-  Share: ({ className = 'w-4 h-4' }: { className?: string }) => (
-    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
-    </svg>
-  ),
-  Copy: ({ className = 'w-4 h-4' }: { className?: string }) => (
-    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-    </svg>
-  ),
-  Download: ({ className = 'w-4 h-4' }: { className?: string }) => (
-    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-    </svg>
-  ),
-  Upload: ({ className = 'w-4 h-4' }: { className?: string }) => (
-    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-    </svg>
-  ),
-  Close: ({ className = 'w-5 h-5' }: { className?: string }) => (
-    <svg className={className} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-    </svg>
-  ),
-};
-
-/* ============================================================================
- * 6. ORTAK MODAL BİLEŞENİ (ESC, ARKA PLAN TIKLAMA, SCROLL KİLİDİ)
+ * 5. ORTAK MODAL BİLEŞENİ
  * ============================================================================ */
 
 interface ModalProps {
@@ -685,8 +519,8 @@ interface ModalProps {
   onClose: () => void;
   title: string;
   subtitle?: string;
+  borderClass?: string;
   maxWidthClass?: string;
-  accentBorderClass?: string;
   children: React.ReactNode;
 }
 
@@ -695,27 +529,21 @@ const Modal: React.FC<ModalProps> = ({
   onClose,
   title,
   subtitle,
+  borderClass = 'border-gray-700',
   maxWidthClass = 'max-w-md',
-  accentBorderClass = 'border-gray-700',
   children,
 }) => {
   useEffect(() => {
     if (!isOpen) return;
-
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
     };
-    window.addEventListener('keydown', handleKeyDown);
-
+    window.addEventListener('keydown', onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', onKeyDown);
     };
   }, [isOpen, onClose]);
 
@@ -723,7 +551,7 @@ const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -731,23 +559,19 @@ const Modal: React.FC<ModalProps> = ({
       aria-modal="true"
       aria-label={title}
     >
-      <div
-        className={`w-full ${maxWidthClass} bg-gray-900 border ${accentBorderClass} rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden`}
-      >
-        <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 border-b border-gray-800">
+      <div className={`w-full ${maxWidthClass} bg-gray-800 border ${borderClass} rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden`}>
+        <div className="flex items-start justify-between gap-2 px-5 pt-4 pb-3 border-b border-gray-700">
           <div>
             <h3 className="text-base font-bold text-white">{title}</h3>
-            {subtitle && (
-              <p className="text-xs text-gray-400 mt-0.5">{subtitle}</p>
-            )}
+            {subtitle && <p className="text-xs text-gray-400 mt-0.5">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Pencereyi kapat"
-            className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition"
+            aria-label="Kapat"
+            className="px-2 py-1 rounded-lg text-gray-400 hover:text-white hover:bg-gray-700 text-sm font-bold"
           >
-            <Icon.Close className="w-5 h-5" />
+            ✕
           </button>
         </div>
         <div className="px-5 py-4 overflow-y-auto">{children}</div>
@@ -757,8 +581,7 @@ const Modal: React.FC<ModalProps> = ({
 };
 
 /* ============================================================================
- * 7. SAĞA VEYA SOLA KAYDIRILABİLİR PROJE KARTI (POINTER EVENTS)
- * Mobil dokunma ve masaüstü fare ile kesintisiz çalışır.
+ * 6. SAĞA / SOLA KAYDIRILABİLİR PROJE KARTI (POINTER EVENTS)
  * ============================================================================ */
 
 interface SwipeableProjectCardProps {
@@ -772,10 +595,10 @@ interface SwipeableProjectCardProps {
   onRequestDelete: (project: Project) => void;
 }
 
-const SWIPE_MAX_OFFSET = 162;
-const SWIPE_FULL_DELETE_THRESHOLD = 130;
-const SWIPE_OPEN_THRESHOLD = 46;
-const SWIPE_OPEN_SNAP = 88;
+const MAX_OFFSET = 160;
+const DELETE_THRESHOLD = 128;
+const OPEN_THRESHOLD = 46;
+const OPEN_SNAP = 88;
 
 const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
   project,
@@ -787,19 +610,18 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
   onEdit,
   onRequestDelete,
 }) => {
-  const [offsetX, setOffsetX] = useState<number>(0);
-  const [isDragging, setIsDragging] = useState<boolean>(false);
+  const [offsetX, setOffsetX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
 
-  const activePointerIdRef = useRef<number | null>(null);
-  const startXRef = useRef<number>(0);
-  const startYRef = useRef<number>(0);
-  const baseOffsetRef = useRef<number>(0);
+  const pointerIdRef = useRef<number | null>(null);
+  const startXRef = useRef(0);
+  const startYRef = useRef(0);
+  const baseOffsetRef = useRef(0);
+  const lastOffsetRef = useRef(0);
   const isHorizontalRef = useRef<boolean | null>(null);
-  const movedRef = useRef<number>(0);
-  const lastOffsetRef = useRef<number>(0);
-  const vibratedRef = useRef<boolean>(false);
+  const movedRef = useRef(0);
+  const vibratedRef = useRef(false);
 
-  // Dışarıdan kapatıldığında (başka bir kart açıldığında) sıfırla
   useEffect(() => {
     if (!isOpen && !isDragging) {
       setOffsetX(0);
@@ -808,35 +630,31 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
   }, [isOpen, isDragging]);
 
   const finishDrag = useCallback(
-    (target: HTMLElement | null, pointerId: number | null, cancelled = false) => {
+    (target: HTMLElement | null, pointerId: number | null, cancelled: boolean) => {
       if (target && pointerId !== null) {
         try {
-          if (target.hasPointerCapture(pointerId)) {
-            target.releasePointerCapture(pointerId);
-          }
+          if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
         } catch {
-          // Zaten serbest bırakıldıysa yoksay
+          // Zaten serbest
         }
       }
-
       const wasHorizontal = isHorizontalRef.current;
       const finalOffset = lastOffsetRef.current;
       const moved = movedRef.current;
       const baseOffset = baseOffsetRef.current;
 
-      activePointerIdRef.current = null;
+      pointerIdRef.current = null;
       isHorizontalRef.current = null;
       vibratedRef.current = false;
       setIsDragging(false);
 
       if (cancelled) {
-        const snapBack = isOpen ? (baseOffset >= 0 ? SWIPE_OPEN_SNAP : -SWIPE_OPEN_SNAP) : 0;
-        lastOffsetRef.current = snapBack;
-        setOffsetX(snapBack);
+        const snap = isOpen ? (baseOffset >= 0 ? OPEN_SNAP : -OPEN_SNAP) : 0;
+        lastOffsetRef.current = snap;
+        setOffsetX(snap);
         return;
       }
 
-      // Kaydırma yapılmadan tıklandıysa: açıksa kapat, kapalıysa aktif şantiye seç
       if (moved < 8) {
         if (Math.abs(baseOffset) > 10) {
           lastOffsetRef.current = 0;
@@ -849,29 +667,24 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
       }
 
       if (!wasHorizontal) {
-        const snap = isOpen ? (baseOffset >= 0 ? SWIPE_OPEN_SNAP : -SWIPE_OPEN_SNAP) : 0;
+        const snap = isOpen ? (baseOffset >= 0 ? OPEN_SNAP : -OPEN_SNAP) : 0;
         lastOffsetRef.current = snap;
         setOffsetX(snap);
         return;
       }
 
-      // Tam sağa veya sola kaydırıldığında doğrudan silme onayını aç
-      if (Math.abs(finalOffset) >= SWIPE_FULL_DELETE_THRESHOLD) {
+      if (Math.abs(finalOffset) >= DELETE_THRESHOLD) {
         lastOffsetRef.current = 0;
         setOffsetX(0);
         onOpenChange(null);
         onRequestDelete(project);
-        return;
-      }
-
-      // Yarı kaydırıldığında çöp kutusu aksiyonunu açık tut
-      if (finalOffset <= -SWIPE_OPEN_THRESHOLD) {
-        lastOffsetRef.current = -SWIPE_OPEN_SNAP;
-        setOffsetX(-SWIPE_OPEN_SNAP);
+      } else if (finalOffset <= -OPEN_THRESHOLD) {
+        lastOffsetRef.current = -OPEN_SNAP;
+        setOffsetX(-OPEN_SNAP);
         onOpenChange(project.id);
-      } else if (finalOffset >= SWIPE_OPEN_THRESHOLD) {
-        lastOffsetRef.current = SWIPE_OPEN_SNAP;
-        setOffsetX(SWIPE_OPEN_SNAP);
+      } else if (finalOffset >= OPEN_THRESHOLD) {
+        lastOffsetRef.current = OPEN_SNAP;
+        setOffsetX(OPEN_SNAP);
         onOpenChange(project.id);
       } else {
         lastOffsetRef.current = 0;
@@ -883,12 +696,10 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    // Sadece birincil fare düğmesini kabul et
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    // Kart içindeki butonlara tıklanmışsa sürüklemeyi başlatma
     if ((e.target as HTMLElement).closest('button')) return;
 
-    activePointerIdRef.current = e.pointerId;
+    pointerIdRef.current = e.pointerId;
     startXRef.current = e.clientX;
     startYRef.current = e.clientY;
     baseOffsetRef.current = lastOffsetRef.current;
@@ -899,79 +710,65 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      // Desteklenmeyen ortamlarda sessizce geç
+      // Desteklenmeyen ortam
     }
     setIsDragging(true);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (activePointerIdRef.current !== e.pointerId) return;
-
+    if (pointerIdRef.current !== e.pointerId) return;
     const dx = e.clientX - startXRef.current;
     const dy = e.clientY - startYRef.current;
     movedRef.current = Math.max(movedRef.current, Math.abs(dx));
 
-    if (
-      isHorizontalRef.current === null &&
-      (Math.abs(dx) > 6 || Math.abs(dy) > 6)
-    ) {
+    if (isHorizontalRef.current === null && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
       isHorizontalRef.current = Math.abs(dx) > Math.abs(dy);
     }
+    if (!isHorizontalRef.current) return;
 
-    if (isHorizontalRef.current) {
-      if (e.cancelable) e.preventDefault();
-      const clamped = Math.max(
-        -SWIPE_MAX_OFFSET,
-        Math.min(SWIPE_MAX_OFFSET, baseOffsetRef.current + dx)
-      );
-      lastOffsetRef.current = clamped;
-      setOffsetX(clamped);
+    if (e.cancelable) e.preventDefault();
+    const clamped = Math.max(-MAX_OFFSET, Math.min(MAX_OFFSET, baseOffsetRef.current + dx));
+    lastOffsetRef.current = clamped;
+    setOffsetX(clamped);
 
-      // Eşik ilk geçildiğinde hafif titreşim geri bildirimi
-      if (
-        Math.abs(clamped) >= SWIPE_FULL_DELETE_THRESHOLD &&
-        !vibratedRef.current
-      ) {
-        vibratedRef.current = true;
-        try {
-          navigator.vibrate?.(15);
-        } catch {
-          // Titreşim desteklenmiyorsa yoksay
-        }
-      } else if (Math.abs(clamped) < SWIPE_FULL_DELETE_THRESHOLD - 12) {
-        vibratedRef.current = false;
+    if (Math.abs(clamped) >= DELETE_THRESHOLD && !vibratedRef.current) {
+      vibratedRef.current = true;
+      try {
+        navigator.vibrate?.(15);
+      } catch {
+        // Desteklenmiyor
       }
+    } else if (Math.abs(clamped) < DELETE_THRESHOLD - 12) {
+      vibratedRef.current = false;
     }
   };
 
   const isCompleted = project.status === 'completed';
-  const willDeleteOnRelease = Math.abs(offsetX) >= SWIPE_FULL_DELETE_THRESHOLD;
-  const swipingRight = offsetX > 0;
-  const swipingLeft = offsetX < 0;
+  const willDelete = Math.abs(offsetX) >= DELETE_THRESHOLD;
+
+  const trashSvg = (
+    <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth={2.2} viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+    </svg>
+  );
 
   return (
     <div className="relative overflow-hidden rounded-2xl select-none bg-gray-900">
-      {/* Sağa veya sola çekince açılan kırmızı silme katmanı */}
       <div
         className={
-          'absolute inset-0 flex items-center justify-between px-4 rounded-2xl transition-colors duration-150 ' +
-          (willDeleteOnRelease
-            ? 'bg-gradient-to-r from-red-500 via-rose-600 to-red-500'
-            : 'bg-gradient-to-r from-red-700 via-red-800 to-red-700')
+          'absolute inset-0 flex items-center justify-between px-4 rounded-2xl transition-colors ' +
+          (willDelete ? 'bg-red-500' : 'bg-red-700')
         }
       >
         <button
           type="button"
           onClick={() => onRequestDelete(project)}
           aria-label={`${project.name} projesini sil`}
-          className={
-            'flex flex-col items-center justify-center text-white p-2 rounded-xl transition-transform duration-150 ' +
-            (swipingRight && willDeleteOnRelease ? 'scale-110' : 'scale-100')
-          }
+          className={'flex flex-col items-center justify-center text-white p-2 transition-transform ' + (offsetX > 0 && willDelete ? 'scale-110' : '')}
         >
-          <Icon.Trash className="w-6 h-6" />
-          <span className="text-[10px] font-extrabold mt-0.5 uppercase tracking-wide">
-            {swipingRight && willDeleteOnRelease ? 'Bırak & Sil' : 'Sil'}
+          {trashSvg}
+          <span className="text-[10px] font-bold mt-0.5 uppercase">
+            {offsetX > 0 && willDelete ? 'Bırak & Sil' : 'Sil'}
           </span>
         </button>
 
@@ -979,19 +776,15 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
           type="button"
           onClick={() => onRequestDelete(project)}
           aria-label={`${project.name} projesini sil`}
-          className={
-            'flex flex-col items-center justify-center text-white p-2 rounded-xl transition-transform duration-150 ' +
-            (swipingLeft && willDeleteOnRelease ? 'scale-110' : 'scale-100')
-          }
+          className={'flex flex-col items-center justify-center text-white p-2 transition-transform ' + (offsetX < 0 && willDelete ? 'scale-110' : '')}
         >
-          <Icon.Trash className="w-6 h-6" />
-          <span className="text-[10px] font-extrabold mt-0.5 uppercase tracking-wide">
-            {swipingLeft && willDeleteOnRelease ? 'Bırak & Sil' : 'Sil'}
+          {trashSvg}
+          <span className="text-[10px] font-bold mt-0.5 uppercase">
+            {offsetX < 0 && willDelete ? 'Bırak & Sil' : 'Sil'}
           </span>
         </button>
       </div>
 
-      {/* Ön yüz proje kartı */}
       <div
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -999,26 +792,20 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
         onPointerCancel={(e) => finishDrag(e.currentTarget, e.pointerId, true)}
         style={{
           transform: `translate3d(${offsetX}px, 0, 0)`,
-          transition: isDragging
-            ? 'none'
-            : 'transform 0.26s cubic-bezier(0.22, 1, 0.36, 1)',
+          transition: isDragging ? 'none' : 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
           touchAction: 'pan-y',
         }}
         className={
-          'relative z-10 bg-gray-800/95 border ' +
-          (isSelected
-            ? 'border-blue-500 ring-1 ring-blue-500/40'
-            : isCompleted
-              ? 'border-gray-700/70'
-              : 'border-gray-700/90') +
-          ' rounded-2xl p-4 cursor-grab active:cursor-grabbing shadow-md'
+          'relative z-10 bg-gray-800 border ' +
+          (isSelected ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-700/80') +
+          ' rounded-2xl p-4 cursor-grab active:cursor-grabbing'
         }
       >
-        <div className="flex items-start justify-between gap-2.5">
+        <div className="flex items-start justify-between gap-2">
           <div className="space-y-1 flex-1 min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
               {isCompleted ? (
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-gray-700/90 text-gray-200 border border-gray-600">
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-gray-700 text-gray-200 border border-gray-600">
                   Eski İş / Tamamlandı
                 </span>
               ) : (
@@ -1028,14 +815,11 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
               )}
               {isSelected && (
                 <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                  ✓ Seçili Şantiye
+                  ✓ Seçili
                 </span>
               )}
             </div>
-
-            <h3 className="text-sm sm:text-base font-bold text-white truncate">
-              {project.name}
-            </h3>
+            <h3 className="text-sm sm:text-base font-bold text-white truncate">{project.name}</h3>
             <p className="text-xs text-gray-400 truncate">
               {project.location} • {project.dateRange}
             </p>
@@ -1049,10 +833,9 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
                 onEdit(project);
               }}
               aria-label={`${project.name} projesini düzenle`}
-              title="Projeyi Düzenle"
-              className="p-2 rounded-xl bg-gray-900/90 hover:bg-gray-700 text-gray-300 hover:text-white border border-gray-700 transition"
+              className="px-2 py-1.5 rounded-xl text-[11px] font-semibold bg-gray-900 hover:bg-gray-700 text-gray-300 border border-gray-700"
             >
-              <Icon.Edit className="w-4 h-4" />
+              Düzenle
             </button>
             <button
               type="button"
@@ -1060,7 +843,7 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
                 e.stopPropagation();
                 onToggleStatus(project.id);
               }}
-              className="px-2.5 py-2 rounded-xl text-[11px] font-semibold bg-gray-900/90 hover:bg-gray-700 text-gray-200 border border-gray-700 transition whitespace-nowrap"
+              className="px-2 py-1.5 rounded-xl text-[11px] font-semibold bg-gray-900 hover:bg-gray-700 text-gray-200 border border-gray-700"
             >
               {isCompleted ? 'Aktifleştir' : 'Tamamla'}
             </button>
@@ -1071,26 +854,18 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
           <div className="flex-1 min-w-0">
             <div className="flex justify-between text-[11px] mb-1">
               <span className="text-gray-400">Fiziki İlerleme</span>
-              <span className="font-bold text-gray-200 tabular-nums">
-                %{project.progress}
-              </span>
+              <span className="font-bold text-gray-200">%{project.progress}</span>
             </div>
             <div className="w-full h-1.5 bg-gray-900 rounded-full overflow-hidden">
               <div
-                className={
-                  'h-full rounded-full transition-all duration-300 ' +
-                  (isCompleted ? 'bg-gray-400' : 'bg-blue-500')
-                }
+                className={'h-full rounded-full ' + (isCompleted ? 'bg-gray-400' : 'bg-blue-500')}
                 style={{ width: `${project.progress}%` }}
               />
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-shrink-0">
-            <span className="hidden sm:inline text-[10px] text-gray-400">
-              ⇄ Silmek için kaydır
-            </span>
-            <span className="sm:hidden text-[10px] text-gray-400">⇄ Kaydır</span>
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <span className="text-[10px] text-gray-400">⇄ Kaydır</span>
             <button
               type="button"
               onClick={(e) => {
@@ -1098,10 +873,9 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
                 onRequestDelete(project);
               }}
               aria-label={`${project.name} projesini sil`}
-              title="Projeyi Sil"
-              className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition"
+              className="px-2 py-1 rounded-lg text-[11px] font-semibold text-red-400 hover:bg-red-900/40"
             >
-              <Icon.Trash className="w-4 h-4" />
+              Sil
             </button>
           </div>
         </div>
@@ -1111,13 +885,12 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
 };
 
 /* ============================================================================
- * 8. ANA UYGULAMA BİLEŞENİ (PMPP SAHA)
+ * 7. ANA UYGULAMA BİLEŞENİ
  * ============================================================================ */
 
 function PmtpSahaApp() {
   const [state, setState] = useState<AppState>(() => loadInitialState());
 
-  // Sekme içi tarih & filtre durumları
   const [reportDate, setReportDate] = useState<string>(getTodayISO);
   const [tsDate, setTsDate] = useState<string>(getTodayISO);
   const [tsMonth, setTsMonth] = useState<string>(getCurrentMonthISO);
@@ -1125,77 +898,50 @@ function PmtpSahaApp() {
   const [selectedCompanyFilter, setSelectedCompanyFilter] = useState<string>('ALL');
   const [selectedTeamFilter, setSelectedTeamFilter] = useState<string>('ALL');
 
-  // Swipe ve geri al (Undo) durumları
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const [lastDeleted, setLastDeleted] = useState<DeletedSnapshot | null>(null);
-
-  // Onay modalı
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState>(null);
 
-  // Proje Ekle / Düzenle modalı
-  const [projectModalOpen, setProjectModalOpen] = useState<boolean>(false);
+  const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
-  const [projName, setProjName] = useState<string>('');
-  const [projLoc, setProjLoc] = useState<string>('');
-  const [projDateRange, setProjDateRange] = useState<string>('');
+  const [projName, setProjName] = useState('');
+  const [projLoc, setProjLoc] = useState('');
+  const [projDateRange, setProjDateRange] = useState('');
   const [projStatus, setProjStatus] = useState<'active' | 'completed'>('active');
-  const [projProgress, setProjProgress] = useState<number>(10);
+  const [projProgress, setProjProgress] = useState(10);
 
-  // Personel Ekle / Düzenle modalı
-  const [workerModalOpen, setWorkerModalOpen] = useState<boolean>(false);
+  const [workerModalOpen, setWorkerModalOpen] = useState(false);
   const [editingWorkerId, setEditingWorkerId] = useState<string | null>(null);
-  const [workerName, setWorkerName] = useState<string>('');
-  const [workerRole, setWorkerRole] = useState<string>('');
-  const [workerCompany, setWorkerCompany] = useState<string>(
-    DEFAULT_STATE.companies[0]
-  );
-  const [workerTeam, setWorkerTeam] = useState<string>(DEFAULT_STATE.teams[0]);
+  const [workerName, setWorkerName] = useState('');
+  const [workerRole, setWorkerRole] = useState('');
+  const [workerCompany, setWorkerCompany] = useState(DEFAULT_STATE.companies[0]);
+  const [workerTeam, setWorkerTeam] = useState(DEFAULT_STATE.teams[0]);
 
-  // Firma & Ekip Yönetimi modalı
-  const [categoryModalType, setCategoryModalType] = useState<
-    'company' | 'team' | null
-  >(null);
-  const [newCategoryName, setNewCategoryName] = useState<string>('');
-  const [renamingCategoryOld, setRenamingCategoryOld] = useState<string | null>(
-    null
-  );
-  const [renamingCategoryVal, setRenamingCategoryVal] = useState<string>('');
-  const [deletingCategoryName, setDeletingCategoryName] = useState<string | null>(
-    null
-  );
-  const [reassignTargetName, setReassignTargetName] = useState<string>('');
+  const [categoryModalType, setCategoryModalType] = useState<'company' | 'team' | null>(null);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [renamingOld, setRenamingOld] = useState<string | null>(null);
+  const [renamingVal, setRenamingVal] = useState('');
+  const [deletingCat, setDeletingCat] = useState<string | null>(null);
+  const [reassignTarget, setReassignTarget] = useState('');
 
-  // Yedekleme & Veri Yönetimi modalı
-  const [backupModalOpen, setBackupModalOpen] = useState<boolean>(false);
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Bildirim (Toast) yöneticisi
-  const [toast, setToast] = useState<{ message: string; canUndo: boolean } | null>(
-    null
-  );
+  const [toast, setToast] = useState<{ message: string; canUndo: boolean } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((message: string, canUndo = false) => {
     setToast({ message, canUndo });
-    if (toastTimerRef.current) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(
-      () => setToast(null),
-      canUndo ? 5000 : 2500
-    );
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), canUndo ? 5000 : 2500);
   }, []);
 
-  // Bileşen kaldırıldığında zamanlayıcıyı temizle
   useEffect(() => {
     return () => {
-      if (toastTimerRef.current) {
-        window.clearTimeout(toastTimerRef.current);
-      }
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
 
-  // Değişiklikleri localStorage içine otomatik kaydet
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -1209,61 +955,42 @@ function PmtpSahaApp() {
     [state.projects, state.activeProjectId]
   );
 
-  // Proje bazlı anahtarlar (Rapor & Puantaj)
   const reportKey = makeProjectDateKey(state.activeProjectId, reportDate);
   const attendanceKey = makeProjectDateKey(state.activeProjectId, tsDate);
-
   const currentReport: DailyReport = state.reports[reportKey] || EMPTY_REPORT;
-  const dayAttendance = useMemo(
-    () => state.attendance[attendanceKey] || {},
-    [state.attendance, attendanceKey]
-  );
+  const dayAttendance = useMemo(() => state.attendance[attendanceKey] || {}, [state.attendance, attendanceKey]);
 
-  // Portföy proje listesi & sayaçlar
   const projectCounts = useMemo(() => {
     const active = state.projects.filter((p) => p.status === 'active').length;
-    const completed = state.projects.length - active;
-    return { all: state.projects.length, active, completed };
+    return { all: state.projects.length, active, completed: state.projects.length - active };
   }, [state.projects]);
 
   const filteredProjects = useMemo(() => {
-    if (state.portfolioFilter === 'active') {
-      return state.projects.filter((p) => p.status === 'active');
-    }
-    if (state.portfolioFilter === 'completed') {
-      return state.projects.filter((p) => p.status === 'completed');
-    }
+    if (state.portfolioFilter === 'active') return state.projects.filter((p) => p.status === 'active');
+    if (state.portfolioFilter === 'completed') return state.projects.filter((p) => p.status === 'completed');
     return state.projects;
   }, [state.projects, state.portfolioFilter]);
 
-  // Firma & ekip filtreli personel listesi
   const filteredWorkers = useMemo(() => {
     return state.workers.filter((w) => {
-      const matchCompany =
-        selectedCompanyFilter === 'ALL' || w.company === selectedCompanyFilter;
-      const matchTeam =
-        selectedTeamFilter === 'ALL' || w.team === selectedTeamFilter;
-      return matchCompany && matchTeam;
+      const mc = selectedCompanyFilter === 'ALL' || w.company === selectedCompanyFilter;
+      const mt = selectedTeamFilter === 'ALL' || w.team === selectedTeamFilter;
+      return mc && mt;
     });
   }, [state.workers, selectedCompanyFilter, selectedTeamFilter]);
 
-  // Günlük puantaj özet istatistikleri (sadece işaretlenmiş kayıtlar toplanır)
   const dailyStats = useMemo(() => {
     let totalManDays = 0;
     let totalOvertime = 0;
     let markedCount = 0;
-
     for (const w of filteredWorkers) {
       const rec = dayAttendance[w.id];
       if (rec && rec.status !== null) {
         totalManDays += rec.status;
         markedCount += 1;
       }
-      if (rec) {
-        totalOvertime += rec.overtime;
-      }
+      if (rec) totalOvertime += rec.overtime;
     }
-
     return {
       totalWorkers: filteredWorkers.length,
       markedCount,
@@ -1273,21 +1000,16 @@ function PmtpSahaApp() {
     };
   }, [filteredWorkers, dayAttendance]);
 
-  // Aylık puantaj özeti (aktif proje & seçili ay & aktif filtreler)
   const monthlySummary = useMemo(() => {
     const prefix = `${state.activeProjectId || 'default'}_${tsMonth}-`;
-    const matchingKeys = Object.keys(state.attendance).filter((k) =>
-      k.startsWith(prefix)
-    );
-
+    const keys = Object.keys(state.attendance).filter((k) => k.startsWith(prefix));
     const rows = filteredWorkers.map((worker) => {
       let fullDays = 0;
       let halfDays = 0;
       let absentDays = 0;
       let totalManDays = 0;
       let totalOvertime = 0;
-
-      for (const k of matchingKeys) {
+      for (const k of keys) {
         const rec = state.attendance[k]?.[worker.id];
         if (!rec) continue;
         if (rec.status === 1) {
@@ -1301,17 +1023,8 @@ function PmtpSahaApp() {
         }
         totalOvertime += rec.overtime;
       }
-
-      return {
-        worker,
-        fullDays,
-        halfDays,
-        absentDays,
-        totalManDays,
-        totalOvertime,
-      };
+      return { worker, fullDays, halfDays, absentDays, totalManDays, totalOvertime };
     });
-
     const totals = rows.reduce(
       (acc, r) => ({
         manDays: acc.manDays + r.totalManDays,
@@ -1322,17 +1035,10 @@ function PmtpSahaApp() {
       }),
       { manDays: 0, overtime: 0, fullDays: 0, halfDays: 0, absentDays: 0 }
     );
-
-    return {
-      recordedDayCount: matchingKeys.length,
-      rows,
-      totals,
-    };
+    return { recordedDayCount: keys.length, rows, totals };
   }, [state.activeProjectId, state.attendance, tsMonth, filteredWorkers]);
 
-  /* --------------------------------------------------------------------------
-   * PROJE İŞLEMLERİ
-   * -------------------------------------------------------------------------- */
+  /* --- Proje İşlemleri --- */
 
   const openNewProjectModal = () => {
     setEditingProjectId(null);
@@ -1356,20 +1062,13 @@ function PmtpSahaApp() {
 
   const handleSaveProject = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedName = projName.trim();
-    if (!trimmedName) {
+    if (!projName.trim()) {
       showToast('Lütfen proje adını girin');
       return;
     }
-
-    const normalizedProgress =
-      projStatus === 'completed'
-        ? 100
-        : Math.max(0, Math.min(100, Math.round(projProgress)));
-    const fallbackDateRange =
-      projStatus === 'completed'
-        ? `Tamamlandı (${formatMonthYearTR()})`
-        : `${formatMonthYearTR()} - Devam Ediyor`;
+    const progress = projStatus === 'completed' ? 100 : Math.max(0, Math.min(100, Math.round(projProgress)));
+    const fallbackRange =
+      projStatus === 'completed' ? `Tamamlandı (${formatMonthYearTR()})` : `${formatMonthYearTR()} - Devam Ediyor`;
 
     if (editingProjectId) {
       setState((prev) => ({
@@ -1378,34 +1077,32 @@ function PmtpSahaApp() {
           p.id === editingProjectId
             ? {
                 ...p,
-                name: trimmedName,
+                name: projName.trim(),
                 location: projLoc.trim() || 'Belirtilmedi',
                 status: projStatus,
-                progress: normalizedProgress,
-                dateRange: projDateRange.trim() || fallbackDateRange,
+                progress,
+                dateRange: projDateRange.trim() || fallbackRange,
               }
             : p
         ),
       }));
-      showToast('Proje bilgileri güncellendi');
+      showToast('Proje güncellendi');
     } else {
       const created: Project = {
         id: `proj-${Date.now()}`,
-        name: trimmedName,
+        name: projName.trim(),
         location: projLoc.trim() || 'Belirtilmedi',
         status: projStatus,
-        progress: normalizedProgress,
-        dateRange: projDateRange.trim() || fallbackDateRange,
+        progress,
+        dateRange: projDateRange.trim() || fallbackRange,
       };
       setState((prev) => ({
         ...prev,
         projects: [created, ...prev.projects],
-        activeProjectId:
-          projStatus === 'active' ? created.id : prev.activeProjectId || created.id,
+        activeProjectId: projStatus === 'active' ? created.id : prev.activeProjectId || created.id,
       }));
       showToast('Yeni proje eklendi');
     }
-
     setProjectModalOpen(false);
     setEditingProjectId(null);
     setProjStatus('active');
@@ -1417,45 +1114,28 @@ function PmtpSahaApp() {
       ...prev,
       projects: prev.projects.map((p) => {
         if (p.id !== id) return p;
-        const nextStatus: 'active' | 'completed' =
-          p.status === 'active' ? 'completed' : 'active';
         const nowLabel = formatMonthYearTR();
-
-        if (nextStatus === 'completed') {
-          const updatedRange = p.dateRange.includes('Devam Ediyor')
+        if (p.status === 'active') {
+          const dateRange = p.dateRange.includes('Devam Ediyor')
             ? p.dateRange.replace('Devam Ediyor', nowLabel)
-            : p.dateRange === 'Yeni Başladı'
-              ? `${nowLabel} - Tamamlandı`
-              : p.dateRange;
-          return {
-            ...p,
-            status: 'completed',
-            progress: 100,
-            dateRange: updatedRange,
-          };
+            : p.dateRange;
+          return { ...p, status: 'completed', progress: 100, dateRange };
         }
-
-        const updatedRange = p.dateRange.endsWith('- Tamamlandı')
+        const dateRange = p.dateRange.endsWith('- Tamamlandı')
           ? p.dateRange.replace('- Tamamlandı', '- Devam Ediyor')
           : p.dateRange === 'Tamamlandı'
             ? `${nowLabel} - Devam Ediyor`
             : p.dateRange;
-        return {
-          ...p,
-          status: 'active',
-          progress: p.progress === 100 ? 90 : p.progress,
-          dateRange: updatedRange,
-        };
+        return { ...p, status: 'active', progress: p.progress === 100 ? 90 : p.progress, dateRange };
       }),
     }));
-    showToast('Proje durumu güncellendi (Düzenle ile detay değiştirebilirsiniz)');
+    showToast('Proje durumu güncellendi');
   };
 
-  const handleExecuteDeleteProject = (project: Project) => {
+  const executeDeleteProject = (project: Project) => {
     setState((prev) => {
       const idx = prev.projects.findIndex((p) => p.id === project.id);
       if (idx === -1) return prev;
-
       const prefix = `${project.id}_`;
       const removedReports: Record<string, DailyReport> = {};
       const keptReports: Record<string, DailyReport> = {};
@@ -1463,83 +1143,68 @@ function PmtpSahaApp() {
         if (k.startsWith(prefix)) removedReports[k] = v;
         else keptReports[k] = v;
       }
-
-      const removedAttendance: Record<string, Record<string, AttendanceRecord>> = {};
-      const keptAttendance: Record<string, Record<string, AttendanceRecord>> = {};
+      const removedAtt: Record<string, Record<string, AttendanceRecord>> = {};
+      const keptAtt: Record<string, Record<string, AttendanceRecord>> = {};
       for (const [k, v] of Object.entries(prev.attendance)) {
-        if (k.startsWith(prefix)) removedAttendance[k] = v;
-        else keptAttendance[k] = v;
+        if (k.startsWith(prefix)) removedAtt[k] = v;
+        else keptAtt[k] = v;
       }
-
       const remaining = prev.projects.filter((p) => p.id !== project.id);
       const wasActive = prev.activeProjectId === project.id;
-
       setLastDeleted({
         type: 'project',
         project,
         index: idx,
         reports: removedReports,
-        attendance: removedAttendance,
+        attendance: removedAtt,
         wasActive,
       });
-
       return {
         ...prev,
         projects: remaining,
         reports: keptReports,
-        attendance: keptAttendance,
+        attendance: keptAtt,
         activeProjectId: wasActive ? remaining[0]?.id || null : prev.activeProjectId,
       };
     });
-
     setOpenSwipeId(null);
     showToast(`"${project.name}" silindi`, true);
   };
 
-  /* --------------------------------------------------------------------------
-   * GÜNLÜK RAPOR İŞLEMLERİ (STALE STATE DÜZELTMELİ)
-   * -------------------------------------------------------------------------- */
+  /* --- Günlük Rapor --- */
 
   const updateReportField = (field: keyof DailyReport, value: string) => {
+    setState((prev) => ({
+      ...prev,
+      reports: {
+        ...prev.reports,
+        [reportKey]: { ...(prev.reports[reportKey] || EMPTY_REPORT), [field]: value },
+      },
+    }));
+  };
+
+  const toggleTempSign = (field: 'tempDay' | 'tempNight') => {
     setState((prev) => {
-      const prevRep = prev.reports[reportKey] || EMPTY_REPORT;
+      const rep = prev.reports[reportKey] || EMPTY_REPORT;
+      const val = rep[field].trim();
       return {
         ...prev,
         reports: {
           ...prev.reports,
-          [reportKey]: { ...prevRep, [field]: value },
+          [reportKey]: { ...rep, [field]: val.startsWith('-') ? val.slice(1) : `-${val}` },
         },
       };
     });
   };
 
-  const toggleTemperatureSign = (field: 'tempDay' | 'tempNight') => {
+  const stepTemp = (field: 'tempDay' | 'tempNight', delta: number) => {
     setState((prev) => {
-      const prevRep = prev.reports[reportKey] || EMPTY_REPORT;
-      const val = prevRep[field].trim();
-      const nextVal = val.startsWith('-') ? val.substring(1) : `-${val}`;
+      const rep = prev.reports[reportKey] || EMPTY_REPORT;
+      const parsed = parseFloat(rep[field]);
+      const next = Math.round(((Number.isNaN(parsed) ? 0 : parsed) + delta) * 10) / 10;
       return {
         ...prev,
-        reports: {
-          ...prev.reports,
-          [reportKey]: { ...prevRep, [field]: nextVal },
-        },
-      };
-    });
-  };
-
-  const stepTemperature = (field: 'tempDay' | 'tempNight', delta: number) => {
-    setState((prev) => {
-      const prevRep = prev.reports[reportKey] || EMPTY_REPORT;
-      const parsed = parseFloat(prevRep[field]);
-      const base = Number.isNaN(parsed) ? 0 : parsed;
-      const nextVal = String(Math.round((base + delta) * 10) / 10);
-      return {
-        ...prev,
-        reports: {
-          ...prev.reports,
-          [reportKey]: { ...prevRep, [field]: nextVal },
-        },
+        reports: { ...prev.reports, [reportKey]: { ...rep, [field]: String(next) } },
       };
     });
   };
@@ -1547,71 +1212,48 @@ function PmtpSahaApp() {
   const dayTempNum = parseFloat(currentReport.tempDay);
   const nightTempNum = parseFloat(currentReport.tempNight);
   const hasSubZeroRisk =
-    (!Number.isNaN(dayTempNum) && dayTempNum < 0) ||
-    (!Number.isNaN(nightTempNum) && nightTempNum < 0);
+    (!Number.isNaN(dayTempNum) && dayTempNum < 0) || (!Number.isNaN(nightTempNum) && nightTempNum < 0);
 
   const buildReportText = (): string => {
-    // İlgili güne ait puantaj kaydı varsa özete otomatik ekle
-    const repAttendanceKey = makeProjectDateKey(state.activeProjectId, reportDate);
-    const repAttendance = state.attendance[repAttendanceKey] || {};
-    let repManDays = 0;
-    let repOvertime = 0;
-    let repHeadcount = 0;
+    const repAtt = state.attendance[makeProjectDateKey(state.activeProjectId, reportDate)] || {};
+    let repAG = 0;
+    let repOT = 0;
+    let repCount = 0;
     for (const w of state.workers) {
-      const rec = repAttendance[w.id];
+      const rec = repAtt[w.id];
       if (rec && rec.status !== null) {
-        repManDays += rec.status;
-        if (rec.status > 0) repHeadcount += 1;
+        repAG += rec.status;
+        if (rec.status > 0) repCount += 1;
       }
-      if (rec) repOvertime += rec.overtime;
+      if (rec) repOT += rec.overtime;
     }
 
-    const tempLine = [
+    const temps = [
       currentReport.tempDay.trim() ? `Gündüz: ${currentReport.tempDay.trim()}°C` : null,
       currentReport.tempNight.trim() ? `Gece: ${currentReport.tempNight.trim()}°C` : null,
     ]
       .filter(Boolean)
       .join(' / ');
 
-    const lines: string[] = [
+    const lines = [
       '📋 GÜNLÜK SAHA RAPORU',
       `🏗️ Proje: ${activeProject ? activeProject.name : 'Seçili Proje Yok'}`,
+      ...(activeProject?.location ? [`📍 Konum: ${activeProject.location}`] : []),
+      `📅 Tarih: ${formatDateTR(reportDate)}`,
+      `🌡️ Hava: ${currentReport.weather}${temps ? ` | ${temps}` : ''}`,
+      ...(hasSubZeroRisk ? ['❄️ Uyarı: Sıfır altı / don riski mevcut.'] : []),
+      ...(repCount > 0 || repOT > 0 ? [`👷 Saha Mevcudu: ${repCount} kişi | ${repAG.toFixed(1)} AG | ${repOT}s mesai`] : []),
+      '',
+      '✅ Yapılan İşler:',
+      currentReport.done.trim() || 'Belirtilmedi',
+      '',
+      '📌 Planlanan İşler:',
+      currentReport.planned.trim() || 'Belirtilmedi',
     ];
-    if (activeProject?.location) {
-      lines.push(`📍 Konum: ${activeProject.location}`);
-    }
-    lines.push(`📅 Tarih: ${formatDateTR(reportDate)}`);
-    lines.push(
-      `🌡️ Hava: ${currentReport.weather}${tempLine ? ` | ${tempLine}` : ''}`
-    );
-    if (hasSubZeroRisk) {
-      lines.push('❄️ Uyarı: Sıfır altı / don riski mevcut.');
-    }
-    if (repHeadcount > 0 || repOvertime > 0) {
-      lines.push(
-        `👷 Saha Mevcudu: ${repHeadcount} kişi | ${repManDays.toFixed(1)} Adam-Gün | ${repOvertime} sa mesai`
-      );
-    }
-
-    lines.push('');
-    lines.push('✅ Bugün Yapılan İşler:');
-    lines.push(currentReport.done.trim() || 'Belirtilmedi');
-
-    lines.push('');
-    lines.push('📌 Yarın Planlanan İşler:');
-    lines.push(currentReport.planned.trim() || 'Belirtilmedi');
-
     if (currentReport.notes.trim()) {
-      lines.push('');
-      lines.push(`⚠️ Saha Notları:\n${currentReport.notes.trim()}`);
+      lines.push('', `⚠️ Saha Notları:\n${currentReport.notes.trim()}`);
     }
-
     return lines.join('\n');
-  };
-
-  const handleCopyReport = async () => {
-    const ok = await copyTextToClipboard(buildReportText());
-    showToast(ok ? 'Günlük rapor panoya kopyalandı' : 'Kopyalama başarısız oldu');
   };
 
   const handleShareText = async (title: string, text: string) => {
@@ -1624,33 +1266,19 @@ function PmtpSahaApp() {
       }
     }
     const ok = await copyTextToClipboard(text);
-    showToast(
-      ok
-        ? 'Paylaşım desteklenmiyor; metin panoya kopyalandı'
-        : 'Paylaşım başarısız oldu'
-    );
+    showToast(ok ? 'Metin panoya kopyalandı' : 'Paylaşım başarısız');
   };
 
-  /* --------------------------------------------------------------------------
-   * PUANTAJ İŞLEMLERİ (PROJE BAZLI + STALE STATE DÜZELTMELİ)
-   * -------------------------------------------------------------------------- */
+  /* --- Puantaj --- */
 
   const handleSetAttendance = (workerId: string, status: 0 | 0.5 | 1) => {
     setState((prev) => {
       const prevDay = prev.attendance[attendanceKey] || {};
       const prevRec = prevDay[workerId] || { status: null, overtime: 0 };
-      // Aynı duruma tekrar basıldığında "İşaretlenmedi" (null) yapılır
-      const nextStatus: AttendanceStatus =
-        prevRec.status === status ? null : status;
+      const nextStatus: AttendanceStatus = prevRec.status === status ? null : status;
       return {
         ...prev,
-        attendance: {
-          ...prev.attendance,
-          [attendanceKey]: {
-            ...prevDay,
-            [workerId]: { ...prevRec, status: nextStatus },
-          },
-        },
+        attendance: { ...prev.attendance, [attendanceKey]: { ...prevDay, [workerId]: { ...prevRec, status: nextStatus } } },
       };
     });
   };
@@ -1659,242 +1287,126 @@ function PmtpSahaApp() {
     setState((prev) => {
       const prevDay = prev.attendance[attendanceKey] || {};
       const prevRec = prevDay[workerId] || { status: null, overtime: 0 };
-      const nextOt = Math.max(0, Math.min(16, prevRec.overtime + delta));
+      const overtime = Math.max(0, Math.min(16, prevRec.overtime + delta));
       return {
         ...prev,
-        attendance: {
-          ...prev.attendance,
-          [attendanceKey]: {
-            ...prevDay,
-            [workerId]: { ...prevRec, overtime: nextOt },
-          },
-        },
+        attendance: { ...prev.attendance, [attendanceKey]: { ...prevDay, [workerId]: { ...prevRec, overtime } } },
       };
     });
   };
 
-  const handleMarkAllFilteredPresent = () => {
-    if (filteredWorkers.length === 0) {
-      showToast('İşaretlenecek personel bulunamadı');
-      return;
-    }
+  const handleMarkAllPresent = () => {
+    if (filteredWorkers.length === 0) return;
     const ids = filteredWorkers.map((w) => w.id);
     setState((prev) => {
-      const prevDay = prev.attendance[attendanceKey] || {};
-      const nextDay = { ...prevDay };
+      const nextDay = { ...(prev.attendance[attendanceKey] || {}) };
       for (const id of ids) {
-        const prevRec = nextDay[id] || { status: null, overtime: 0 };
-        nextDay[id] = { ...prevRec, status: 1 };
+        nextDay[id] = { ...(nextDay[id] || { overtime: 0 }), status: 1 };
       }
-      return {
-        ...prev,
-        attendance: {
-          ...prev.attendance,
-          [attendanceKey]: nextDay,
-        },
-      };
+      return { ...prev, attendance: { ...prev.attendance, [attendanceKey]: nextDay } };
     });
     showToast(`${filteredWorkers.length} personel tam gün işaretlendi`);
   };
 
   const handleClearFilteredDay = () => {
-    if (filteredWorkers.length === 0) return;
-    const ids = new Set(filteredWorkers.map((w) => w.id));
+    const idSet = new Set(filteredWorkers.map((w) => w.id));
     setState((prev) => {
       const prevDay = prev.attendance[attendanceKey] || {};
       const nextDay: Record<string, AttendanceRecord> = {};
       for (const [id, rec] of Object.entries(prevDay)) {
-        if (!ids.has(id)) nextDay[id] = rec;
+        if (!idSet.has(id)) nextDay[id] = rec;
       }
-      return {
-        ...prev,
-        attendance: {
-          ...prev.attendance,
-          [attendanceKey]: nextDay,
-        },
-      };
+      return { ...prev, attendance: { ...prev.attendance, [attendanceKey]: nextDay } };
     });
-    showToast('Filtrelenen personelin günlük işaretleri temizlendi');
+    showToast('Günlük işaretler temizlendi');
   };
 
-  const handleUpdateWorkerAffiliation = (
-    workerId: string,
-    field: 'company' | 'team',
-    value: string
-  ) => {
+  const handleUpdateAffiliation = (workerId: string, field: 'company' | 'team', value: string) => {
     setState((prev) => ({
       ...prev,
-      workers: prev.workers.map((w) =>
-        w.id === workerId ? { ...w, [field]: value } : w
-      ),
+      workers: prev.workers.map((w) => (w.id === workerId ? { ...w, [field]: value } : w)),
     }));
     showToast(field === 'company' ? 'Firma güncellendi' : 'Ekip güncellendi');
   };
 
-  const buildDailyTimesheetText = (): string => {
-    const lines: string[] = [
-      '👷 GÜNLÜK PUANTAJ',
-      `🏗️ Proje: ${activeProject ? activeProject.name : 'Seçili Proje Yok'}`,
-      `📅 Tarih: ${formatDateTR(tsDate)}`,
-      `🏢 Firma: ${selectedCompanyFilter === 'ALL' ? 'Tümü' : selectedCompanyFilter}`,
-      `👥 Ekip: ${selectedTeamFilter === 'ALL' ? 'Tümü' : selectedTeamFilter}`,
-      `📊 Özet: ${dailyStats.totalManDays.toFixed(1)} Adam-Gün | ${dailyStats.totalOvertime} sa mesai | (${dailyStats.markedCount}/${dailyStats.totalWorkers} işaretli)`,
-      '',
-    ];
-
-    filteredWorkers.forEach((w, idx) => {
-      const rec = dayAttendance[w.id] || { status: null, overtime: 0 };
-      const otPart = rec.overtime > 0 ? ` + ${rec.overtime}s mesai` : '';
-      lines.push(
-        `${idx + 1}. ${w.name} (${w.role}) — ${getAttendanceStatusLabel(rec.status)}${otPart}`
-      );
-    });
-
-    return lines.join('\n');
-  };
-
-  const handleExportDailyCSV = () => {
-    const header = [
-      'Tarih',
-      'Proje',
-      'Ad Soyad',
-      'Görev',
-      'Firma',
-      'Ekip',
-      'Durum',
-      'Yevmiye',
-      'Mesai (Saat)',
-    ];
-    const rows = filteredWorkers.map((w) => {
-      const rec = dayAttendance[w.id] || { status: null, overtime: 0 };
-      const yevmiye = rec.status === null ? '' : String(rec.status).replace('.', ',');
+  const buildTimesheetText = (): string => {
+    if (tsViewMode === 'monthly') {
       return [
-        formatDateTR(tsDate),
-        activeProject?.name || '-',
-        w.name,
-        w.role,
-        w.company,
-        w.team,
-        getAttendanceStatusLabel(rec.status),
-        yevmiye,
-        rec.overtime,
-      ]
-        .map(csvEscape)
-        .join(';');
-    });
-
-    const csvContent = `\uFEFF${header.map(csvEscape).join(';')}\n${rows.join('\n')}`;
-    const safeProject = (activeProject?.name || 'proje')
-      .toLocaleLowerCase('tr-TR')
-      .replace(/[^a-z0-9çğıöşü]+/g, '-');
-    downloadTextFile(
-      `puantaj-${safeProject}-${tsDate}.csv`,
-      csvContent,
-      'text/csv;charset=utf-8;'
-    );
-    showToast('Günlük CSV (Excel) dosyası indirildi');
-  };
-
-  const buildMonthlyTimesheetText = (): string => {
-    const lines: string[] = [
-      '📆 AYLIK PUANTAJ ÖZETİ',
-      `🏗️ Proje: ${activeProject ? activeProject.name : 'Seçili Proje Yok'}`,
-      `🗓️ Dönem: ${tsMonth}`,
-      `🏢 Firma: ${selectedCompanyFilter === 'ALL' ? 'Tümü' : selectedCompanyFilter}`,
-      `👥 Ekip: ${selectedTeamFilter === 'ALL' ? 'Tümü' : selectedTeamFilter}`,
-      `📊 Toplam: ${monthlySummary.totals.manDays.toFixed(1)} Adam-Gün | ${monthlySummary.totals.overtime} sa mesai (${monthlySummary.recordedDayCount} kayıtlı gün)`,
+        '📆 AYLIK PUANTAJ ÖZETİ',
+        `🏗️ Proje: ${activeProject?.name || 'Seçili Proje Yok'}`,
+        `🗓️ Dönem: ${tsMonth}`,
+        `📊 Toplam: ${monthlySummary.totals.manDays.toFixed(1)} AG | ${monthlySummary.totals.overtime}s mesai (${monthlySummary.recordedDayCount} gün)`,
+        '',
+        ...monthlySummary.rows.map(
+          (r, i) => `${i + 1}. ${r.worker.name} — ${r.totalManDays.toFixed(1)} AG (T:${r.fullDays}/Y:${r.halfDays}/Yok:${r.absentDays}) | ${r.totalOvertime}s`
+        ),
+      ].join('\n');
+    }
+    return [
+      '👷 GÜNLÜK PUANTAJ',
+      `🏗️ Proje: ${activeProject?.name || 'Seçili Proje Yok'}`,
+      `📅 Tarih: ${formatDateTR(tsDate)}`,
+      `📊 Özet: ${dailyStats.totalManDays.toFixed(1)} AG | ${dailyStats.totalOvertime}s mesai`,
       '',
-    ];
-
-    monthlySummary.rows.forEach((r, idx) => {
-      lines.push(
-        `${idx + 1}. ${r.worker.name} — ${r.totalManDays.toFixed(1)} AG (T:${r.fullDays} / Y:${r.halfDays} / Yok:${r.absentDays}) | ${r.totalOvertime}s mesai`
-      );
-    });
-
-    return lines.join('\n');
+      ...filteredWorkers.map((w, i) => {
+        const rec = dayAttendance[w.id] || { status: null, overtime: 0 };
+        return `${i + 1}. ${w.name} — ${getAttendanceLabel(rec.status)}${rec.overtime > 0 ? ` + ${rec.overtime}s` : ''}`;
+      }),
+    ].join('\n');
   };
 
-  const handleExportMonthlyCSV = () => {
-    const header = [
-      'Dönem',
-      'Proje',
-      'Ad Soyad',
-      'Görev',
-      'Firma',
-      'Ekip',
-      'Tam Gün',
-      'Yarım Gün',
-      'Yok',
-      'Toplam Adam-Gün',
-      'Toplam Mesai (Saat)',
-    ];
-    const rows = monthlySummary.rows.map((r) =>
-      [
-        tsMonth,
-        activeProject?.name || '-',
-        r.worker.name,
-        r.worker.role,
-        r.worker.company,
-        r.worker.team,
-        r.fullDays,
-        r.halfDays,
-        r.absentDays,
-        r.totalManDays.toFixed(1).replace('.', ','),
-        r.totalOvertime,
-      ]
-        .map(csvEscape)
-        .join(';')
-    );
-
-    const csvContent = `\uFEFF${header.map(csvEscape).join(';')}\n${rows.join('\n')}`;
+  const handleExportCSV = () => {
     const safeProject = (activeProject?.name || 'proje')
       .toLocaleLowerCase('tr-TR')
       .replace(/[^a-z0-9çğıöşü]+/g, '-');
-    downloadTextFile(
-      `aylik-puantaj-${safeProject}-${tsMonth}.csv`,
-      csvContent,
-      'text/csv;charset=utf-8;'
-    );
-    showToast('Aylık CSV (Excel) özeti indirildi');
+
+    if (tsViewMode === 'monthly') {
+      const header = ['Dönem', 'Proje', 'Ad Soyad', 'Görev', 'Firma', 'Ekip', 'Tam', 'Yarım', 'Yok', 'Toplam AG', 'Mesai'];
+      const rows = monthlySummary.rows.map((r) =>
+        [tsMonth, activeProject?.name || '-', r.worker.name, r.worker.role, r.worker.company, r.worker.team, r.fullDays, r.halfDays, r.absentDays, r.totalManDays.toFixed(1).replace('.', ','), r.totalOvertime]
+          .map(csvEscape)
+          .join(';')
+      );
+      downloadTextFile(`aylik-puantaj-${safeProject}-${tsMonth}.csv`, `\uFEFF${header.join(';')}\n${rows.join('\n')}`, 'text/csv;charset=utf-8;');
+    } else {
+      const header = ['Tarih', 'Proje', 'Ad Soyad', 'Görev', 'Firma', 'Ekip', 'Durum', 'Yevmiye', 'Mesai'];
+      const rows = filteredWorkers.map((w) => {
+        const rec = dayAttendance[w.id] || { status: null, overtime: 0 };
+        return [formatDateTR(tsDate), activeProject?.name || '-', w.name, w.role, w.company, w.team, getAttendanceLabel(rec.status), rec.status === null ? '' : String(rec.status).replace('.', ','), rec.overtime]
+          .map(csvEscape)
+          .join(';');
+      });
+      downloadTextFile(`puantaj-${safeProject}-${tsDate}.csv`, `\uFEFF${header.join(';')}\n${rows.join('\n')}`, 'text/csv;charset=utf-8;');
+    }
+    showToast('Excel (CSV) dosyası indirildi');
   };
 
-  /* --------------------------------------------------------------------------
-   * PERSONEL İŞLEMLERİ
-   * -------------------------------------------------------------------------- */
+  /* --- Personel --- */
 
   const openNewWorkerModal = () => {
     setEditingWorkerId(null);
     setWorkerName('');
     setWorkerRole('');
-    setWorkerCompany(
-      selectedCompanyFilter !== 'ALL'
-        ? selectedCompanyFilter
-        : state.companies[0] || ''
-    );
-    setWorkerTeam(
-      selectedTeamFilter !== 'ALL' ? selectedTeamFilter : state.teams[0] || ''
-    );
+    setWorkerCompany(selectedCompanyFilter !== 'ALL' ? selectedCompanyFilter : state.companies[0] || '');
+    setWorkerTeam(selectedTeamFilter !== 'ALL' ? selectedTeamFilter : state.teams[0] || '');
     setWorkerModalOpen(true);
   };
 
-  const openEditWorkerModal = (worker: Worker) => {
-    setEditingWorkerId(worker.id);
-    setWorkerName(worker.name);
-    setWorkerRole(worker.role);
-    setWorkerCompany(worker.company);
-    setWorkerTeam(worker.team);
+  const openEditWorkerModal = (w: Worker) => {
+    setEditingWorkerId(w.id);
+    setWorkerName(w.name);
+    setWorkerRole(w.role);
+    setWorkerCompany(w.company);
+    setWorkerTeam(w.team);
     setWorkerModalOpen(true);
   };
 
   const handleSaveWorker = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedName = workerName.trim();
-    if (!trimmedName) {
+    if (!workerName.trim()) {
       showToast('Lütfen personel adını girin');
       return;
     }
-
     if (editingWorkerId) {
       setState((prev) => ({
         ...prev,
@@ -1902,7 +1414,7 @@ function PmtpSahaApp() {
           w.id === editingWorkerId
             ? {
                 ...w,
-                name: trimmedName,
+                name: workerName.trim(),
                 role: workerRole.trim() || 'Saha Personeli',
                 company: workerCompany || prev.companies[0],
                 team: workerTeam || prev.teams[0],
@@ -1910,31 +1422,26 @@ function PmtpSahaApp() {
             : w
         ),
       }));
-      showToast('Personel bilgileri güncellendi');
+      showToast('Personel güncellendi');
     } else {
       const created: Worker = {
         id: `w-${Date.now()}`,
-        name: trimmedName,
+        name: workerName.trim(),
         role: workerRole.trim() || 'Saha Personeli',
         company: workerCompany || state.companies[0],
         team: workerTeam || state.teams[0],
       };
-      setState((prev) => ({
-        ...prev,
-        workers: [created, ...prev.workers],
-      }));
-      showToast('Yeni personel eklendi');
+      setState((prev) => ({ ...prev, workers: [created, ...prev.workers] }));
+      showToast('Personel eklendi');
     }
-
     setWorkerModalOpen(false);
     setEditingWorkerId(null);
   };
 
-  const handleExecuteDeleteWorker = (worker: Worker) => {
+  const executeDeleteWorker = (worker: Worker) => {
     setState((prev) => {
       const idx = prev.workers.findIndex((w) => w.id === worker.id);
       if (idx === -1) return prev;
-
       const entries: Record<string, AttendanceRecord> = {};
       const nextAttendance: Record<string, Record<string, AttendanceRecord>> = {};
       for (const [k, dayObj] of Object.entries(prev.attendance)) {
@@ -1947,264 +1454,159 @@ function PmtpSahaApp() {
           nextAttendance[k] = dayObj;
         }
       }
-
-      setLastDeleted({
-        type: 'worker',
-        worker,
-        index: idx,
-        attendanceEntries: entries,
-      });
-
-      return {
-        ...prev,
-        workers: prev.workers.filter((w) => w.id !== worker.id),
-        attendance: nextAttendance,
-      };
+      setLastDeleted({ type: 'worker', worker, index: idx, attendanceEntries: entries });
+      return { ...prev, workers: prev.workers.filter((w) => w.id !== worker.id), attendance: nextAttendance };
     });
-
-    showToast(`"${worker.name}" listeden çıkarıldı`, true);
+    showToast(`"${worker.name}" çıkarıldı`, true);
   };
 
-  /* --------------------------------------------------------------------------
-   * GERİ AL (UNDO) VE ONAY MODALI İŞLEYİCİLERİ
-   * -------------------------------------------------------------------------- */
+  /* --- Geri Al & Onay --- */
 
-  const handleUndoDelete = () => {
+  const handleUndo = () => {
     if (!lastDeleted) return;
-
     if (lastDeleted.type === 'project') {
       setState((prev) => {
         const nextProjects = [...prev.projects];
-        const insertIndex = Math.min(lastDeleted.index, nextProjects.length);
-        nextProjects.splice(insertIndex, 0, lastDeleted.project);
+        nextProjects.splice(Math.min(lastDeleted.index, nextProjects.length), 0, lastDeleted.project);
         return {
           ...prev,
           projects: nextProjects,
           reports: { ...prev.reports, ...lastDeleted.reports },
           attendance: { ...prev.attendance, ...lastDeleted.attendance },
-          activeProjectId: lastDeleted.wasActive
-            ? lastDeleted.project.id
-            : prev.activeProjectId || lastDeleted.project.id,
+          activeProjectId: lastDeleted.wasActive ? lastDeleted.project.id : prev.activeProjectId || lastDeleted.project.id,
         };
       });
-      showToast('Proje ve bağlı kayıtları geri yüklendi');
+      showToast('Proje geri yüklendi');
     } else {
       setState((prev) => {
         const nextWorkers = [...prev.workers];
-        const insertIndex = Math.min(lastDeleted.index, nextWorkers.length);
-        nextWorkers.splice(insertIndex, 0, lastDeleted.worker);
-        const nextAttendance = { ...prev.attendance };
+        nextWorkers.splice(Math.min(lastDeleted.index, nextWorkers.length), 0, lastDeleted.worker);
+        const nextAtt = { ...prev.attendance };
         for (const [k, rec] of Object.entries(lastDeleted.attendanceEntries)) {
-          nextAttendance[k] = {
-            ...(nextAttendance[k] || {}),
-            [lastDeleted.worker.id]: rec,
-          };
+          nextAtt[k] = { ...(nextAtt[k] || {}), [lastDeleted.worker.id]: rec };
         }
-        return {
-          ...prev,
-          workers: nextWorkers,
-          attendance: nextAttendance,
-        };
+        return { ...prev, workers: nextWorkers, attendance: nextAtt };
       });
-      showToast('Personel ve puantaj geçmişi geri yüklendi');
+      showToast('Personel geri yüklendi');
     }
-
     setLastDeleted(null);
   };
 
-  const handleConfirmDialogAccept = () => {
+  const handleConfirmAccept = () => {
     if (!confirmDialog) return;
-
-    if (confirmDialog.type === 'delete-project') {
-      handleExecuteDeleteProject(confirmDialog.project);
-    } else if (confirmDialog.type === 'delete-worker') {
-      handleExecuteDeleteWorker(confirmDialog.worker);
-    } else if (confirmDialog.type === 'reset-all') {
+    if (confirmDialog.type === 'delete-project') executeDeleteProject(confirmDialog.project);
+    else if (confirmDialog.type === 'delete-worker') executeDeleteWorker(confirmDialog.worker);
+    else {
       setState(DEFAULT_STATE);
       setSelectedCompanyFilter('ALL');
       setSelectedTeamFilter('ALL');
       setLastDeleted(null);
       setBackupModalOpen(false);
-      showToast('Tüm veriler varsayılan hale sıfırlandı');
+      showToast('Varsayılan verilere sıfırlandı');
     }
-
     setConfirmDialog(null);
   };
 
-  /* --------------------------------------------------------------------------
-   * FİRMA & EKİP YÖNETİMİ (EKLE, YENİDEN ADLANDIR, SİL/YENİDEN ATA)
-   * -------------------------------------------------------------------------- */
+  /* --- Firma / Ekip Yönetimi --- */
 
   const openCategoryManager = (type: 'company' | 'team') => {
     setCategoryModalType(type);
     setNewCategoryName('');
-    setRenamingCategoryOld(null);
-    setRenamingCategoryVal('');
-    setDeletingCategoryName(null);
-    setReassignTargetName('');
+    setRenamingOld(null);
+    setRenamingVal('');
+    setDeletingCat(null);
+    setReassignTarget('');
   };
+
+  const categoryList = categoryModalType === 'company' ? state.companies : state.teams;
 
   const handleAddCategory = (e: React.FormEvent) => {
     e.preventDefault();
     const val = newCategoryName.trim();
-    if (!val || !categoryModalType) {
-      showToast('Lütfen bir isim girin');
+    if (!val || !categoryModalType) return;
+    if (categoryList.some((x) => normalizeTR(x) === normalizeTR(val))) {
+      showToast('Bu isim zaten kayıtlı');
       return;
     }
-
-    const list = categoryModalType === 'company' ? state.companies : state.teams;
-    const exists = list.some((item) => normalizeTR(item) === normalizeTR(val));
-    if (exists) {
-      showToast(
-        categoryModalType === 'company'
-          ? 'Bu firma zaten kayıtlı'
-          : 'Bu ekip zaten kayıtlı'
-      );
-      return;
-    }
-
     if (categoryModalType === 'company') {
       setState((prev) => ({ ...prev, companies: [...prev.companies, val] }));
       setSelectedCompanyFilter(val);
-      showToast('Yeni firma eklendi');
     } else {
       setState((prev) => ({ ...prev, teams: [...prev.teams, val] }));
       setSelectedTeamFilter(val);
-      showToast('Yeni ekip eklendi');
     }
     setNewCategoryName('');
+    showToast('Eklendi');
   };
 
   const handleSaveRenameCategory = () => {
-    if (!categoryModalType || !renamingCategoryOld) return;
-    const nextVal = renamingCategoryVal.trim();
-    if (!nextVal) {
-      showToast('İsim boş olamaz');
+    if (!categoryModalType || !renamingOld) return;
+    const val = renamingVal.trim();
+    if (!val) return;
+    if (categoryList.some((x) => normalizeTR(x) !== normalizeTR(renamingOld) && normalizeTR(x) === normalizeTR(val))) {
+      showToast('Bu isim zaten mevcut');
       return;
     }
-
-    const list = categoryModalType === 'company' ? state.companies : state.teams;
-    const duplicate = list.some(
-      (item) =>
-        normalizeTR(item) !== normalizeTR(renamingCategoryOld) &&
-        normalizeTR(item) === normalizeTR(nextVal)
-    );
-    if (duplicate) {
-      showToast('Bu isimde başka bir kayıt zaten mevcut');
-      return;
-    }
-
     if (categoryModalType === 'company') {
       setState((prev) => ({
         ...prev,
-        companies: prev.companies.map((c) =>
-          c === renamingCategoryOld ? nextVal : c
-        ),
-        workers: prev.workers.map((w) =>
-          w.company === renamingCategoryOld ? { ...w, company: nextVal } : w
-        ),
+        companies: prev.companies.map((c) => (c === renamingOld ? val : c)),
+        workers: prev.workers.map((w) => (w.company === renamingOld ? { ...w, company: val } : w)),
       }));
-      if (selectedCompanyFilter === renamingCategoryOld) {
-        setSelectedCompanyFilter(nextVal);
-      }
-      showToast('Firma adı güncellendi');
+      if (selectedCompanyFilter === renamingOld) setSelectedCompanyFilter(val);
     } else {
       setState((prev) => ({
         ...prev,
-        teams: prev.teams.map((t) => (t === renamingCategoryOld ? nextVal : t)),
-        workers: prev.workers.map((w) =>
-          w.team === renamingCategoryOld ? { ...w, team: nextVal } : w
-        ),
+        teams: prev.teams.map((t) => (t === renamingOld ? val : t)),
+        workers: prev.workers.map((w) => (w.team === renamingOld ? { ...w, team: val } : w)),
       }));
-      if (selectedTeamFilter === renamingCategoryOld) {
-        setSelectedTeamFilter(nextVal);
-      }
-      showToast('Ekip adı güncellendi');
+      if (selectedTeamFilter === renamingOld) setSelectedTeamFilter(val);
     }
-
-    setRenamingCategoryOld(null);
-    setRenamingCategoryVal('');
-  };
-
-  const handleRequestDeleteCategory = (name: string) => {
-    if (!categoryModalType) return;
-    const list = categoryModalType === 'company' ? state.companies : state.teams;
-    if (list.length <= 1) {
-      showToast('En az bir kayıt bulunmalıdır');
-      return;
-    }
-    const others = list.filter((x) => x !== name);
-    setDeletingCategoryName(name);
-    setReassignTargetName(others[0] || '');
+    setRenamingOld(null);
+    setRenamingVal('');
+    showToast('İsim güncellendi');
   };
 
   const handleConfirmDeleteCategory = () => {
-    if (!categoryModalType || !deletingCategoryName) return;
-    const target = deletingCategoryName;
-    const fallback = reassignTargetName;
-
+    if (!categoryModalType || !deletingCat) return;
     if (categoryModalType === 'company') {
       setState((prev) => ({
         ...prev,
-        companies: prev.companies.filter((c) => c !== target),
-        workers: prev.workers.map((w) =>
-          w.company === target ? { ...w, company: fallback } : w
-        ),
+        companies: prev.companies.filter((c) => c !== deletingCat),
+        workers: prev.workers.map((w) => (w.company === deletingCat ? { ...w, company: reassignTarget } : w)),
       }));
-      if (selectedCompanyFilter === target) setSelectedCompanyFilter('ALL');
-      showToast('Firma silindi ve personeller aktarıldı');
+      if (selectedCompanyFilter === deletingCat) setSelectedCompanyFilter('ALL');
     } else {
       setState((prev) => ({
         ...prev,
-        teams: prev.teams.filter((t) => t !== target),
-        workers: prev.workers.map((w) =>
-          w.team === target ? { ...w, team: fallback } : w
-        ),
+        teams: prev.teams.filter((t) => t !== deletingCat),
+        workers: prev.workers.map((w) => (w.team === deletingCat ? { ...w, team: reassignTarget } : w)),
       }));
-      if (selectedTeamFilter === target) setSelectedTeamFilter('ALL');
-      showToast('Ekip silindi ve personeller aktarıldı');
+      if (selectedTeamFilter === deletingCat) setSelectedTeamFilter('ALL');
     }
-
-    setDeletingCategoryName(null);
-    setReassignTargetName('');
+    setDeletingCat(null);
+    setReassignTarget('');
+    showToast('Silindi ve personeller aktarıldı');
   };
 
-  /* --------------------------------------------------------------------------
-   * JSON YEDEKLEME & GERİ YÜKLEME
-   * -------------------------------------------------------------------------- */
+  /* --- JSON Yedek --- */
 
   const handleExportJSON = () => {
-    const payload = JSON.stringify(
-      {
-        app: 'PMPP Saha',
-        version: 5,
-        exportedAt: new Date().toISOString(),
-        data: state,
-      },
-      null,
-      2
-    );
-    downloadTextFile(
-      `pmpp-saha-yedek-${getTodayISO()}.json`,
-      payload,
-      'application/json;charset=utf-8;'
-    );
-    showToast('JSON yedek dosyası indirildi');
+    const payload = JSON.stringify({ app: 'PMPP Saha', version: 5, exportedAt: new Date().toISOString(), data: state }, null, 2);
+    downloadTextFile(`pmpp-saha-yedek-${getTodayISO()}.json`, payload, 'application/json;charset=utf-8;');
+    showToast('JSON yedek indirildi');
   };
 
   const handleImportJSON = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
     const reader = new FileReader();
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result));
-        const candidate =
-          isPlainObject(parsed) && 'data' in parsed ? parsed.data : parsed;
-        const normalized = validateAndNormalizeState(candidate);
+        const normalized = validateAndNormalizeState(isPlainObject(parsed) && 'data' in parsed ? parsed.data : parsed);
         if (!normalized) {
-          showToast('Geçersiz yedek dosyası formatı');
+          showToast('Geçersiz yedek dosyası');
           return;
         }
         setState(normalized);
@@ -2212,39 +1614,28 @@ function PmtpSahaApp() {
         setSelectedTeamFilter('ALL');
         setLastDeleted(null);
         setBackupModalOpen(false);
-        showToast('Yedek dosyası başarıyla geri yüklendi');
+        showToast('Yedek geri yüklendi');
       } catch {
-        showToast('JSON dosyası okunamadı veya bozuk');
+        showToast('JSON dosyası okunamadı');
       }
-    };
-    reader.onerror = () => {
-      showToast('Dosya okuma sırasında hata oluştu');
     };
     reader.readAsText(file, 'utf-8');
     e.target.value = '';
   };
 
-  /* --------------------------------------------------------------------------
-   * ARAYÜZ ÇİZİMİ (RENDER)
-   * -------------------------------------------------------------------------- */
-
-  const categoryList =
-    categoryModalType === 'company' ? state.companies : state.teams;
+  /* --- Render --- */
 
   return (
-    <div className="min-h-screen bg-gray-950 text-gray-100 antialiased overflow-x-hidden pb-28">
-      {/* Üst Başlık */}
-      <header className="sticky top-0 z-30 bg-gray-950/90 backdrop-blur-md border-b border-gray-800/80">
+    <div className="min-h-screen bg-gray-900 text-gray-100 antialiased overflow-x-hidden pb-28">
+      <header className="sticky top-0 z-30 bg-gray-900/95 backdrop-blur-md border-b border-gray-800">
         <div className="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 shadow-lg shadow-blue-900/30 flex items-center justify-center font-extrabold text-white text-sm flex-shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center font-extrabold text-white text-sm flex-shrink-0">
               PM
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold text-white tracking-tight">
-                  PMPP Saha
-                </h1>
+                <h1 className="text-base font-bold text-white">PMPP Saha</h1>
                 <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/25">
                   Ukurtcu
                 </span>
@@ -2255,121 +1646,79 @@ function PmtpSahaApp() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="flex items-center gap-1.5 flex-shrink-0">
             <button
               type="button"
               onClick={() => setBackupModalOpen(true)}
               aria-label="Yedekleme ve veri yönetimi"
-              title="Yedekle / Geri Yükle"
-              className="p-2.5 rounded-xl bg-gray-900 hover:bg-gray-800 text-gray-300 hover:text-white border border-gray-800 transition"
+              className="px-2.5 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-xs font-semibold text-gray-200 border border-gray-700"
             >
-              <Icon.Database className="w-4 h-4" />
+              Yedek
             </button>
             <button
               type="button"
               onClick={() => setConfirmDialog({ type: 'reset-all' })}
-              aria-label="Tüm verileri varsayılana sıfırla"
-              title="Varsayılan Verilere Dön"
-              className="p-2.5 rounded-xl bg-gray-900 hover:bg-red-950/60 text-gray-300 hover:text-red-400 border border-gray-800 hover:border-red-900/60 transition"
+              aria-label="Tüm verileri sıfırla"
+              className="p-2 rounded-xl bg-gray-800 hover:bg-red-900/50 text-gray-300 hover:text-red-300 border border-gray-700"
             >
-              <Icon.Reset className="w-4 h-4" />
+              ↺
             </button>
           </div>
         </div>
       </header>
 
       <main className="max-w-2xl mx-auto px-4 pt-4 space-y-4">
-        {/* ==================================================================
-            1. SEKME: PROJE PORTFÖYÜ
-           ================================================================== */}
+        {/* 1. PROJE PORTFÖYÜ */}
         {state.activeTab === 'portfolio' && (
           <section className="space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-lg font-bold text-white">Proje Portföyü</h2>
-                <p className="text-xs text-gray-400">
-                  Biten veya aktif projeleri silmek için kartı sağa/sola kaydırın
-                </p>
+                <p className="text-xs text-gray-400">Silmek için kartı sağa veya sola kaydırın</p>
               </div>
               <button
                 type="button"
                 onClick={openNewProjectModal}
-                className="bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-lg shadow-blue-900/30 transition flex-shrink-0"
+                className="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3.5 py-2.5 rounded-xl flex-shrink-0"
               >
                 + Yeni Proje
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5 bg-gray-900 p-1 rounded-xl border border-gray-800">
+            <div className="grid grid-cols-3 gap-1.5 bg-gray-800/80 p-1 rounded-xl border border-gray-700/60">
               <button
                 type="button"
-                onClick={() =>
-                  setState((prev) => ({ ...prev, portfolioFilter: 'all' }))
-                }
-                className={
-                  'py-2 text-xs font-semibold rounded-lg transition tabular-nums ' +
-                  (state.portfolioFilter === 'all'
-                    ? 'bg-gray-800 text-white shadow'
-                    : 'text-gray-400 hover:text-gray-200')
-                }
+                onClick={() => setState((prev) => ({ ...prev, portfolioFilter: 'all' }))}
+                className={'py-2 text-xs font-semibold rounded-lg ' + (state.portfolioFilter === 'all' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')}
               >
                 Tümü ({projectCounts.all})
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  setState((prev) => ({ ...prev, portfolioFilter: 'active' }))
-                }
-                className={
-                  'py-2 text-xs font-semibold rounded-lg transition tabular-nums ' +
-                  (state.portfolioFilter === 'active'
-                    ? 'bg-gray-800 text-white shadow'
-                    : 'text-gray-400 hover:text-gray-200')
-                }
+                onClick={() => setState((prev) => ({ ...prev, portfolioFilter: 'active' }))}
+                className={'py-2 text-xs font-semibold rounded-lg ' + (state.portfolioFilter === 'active' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')}
               >
                 Aktif ({projectCounts.active})
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  setState((prev) => ({ ...prev, portfolioFilter: 'completed' }))
-                }
-                className={
-                  'py-2 text-xs font-semibold rounded-lg transition tabular-nums ' +
-                  (state.portfolioFilter === 'completed'
-                    ? 'bg-gray-800 text-white shadow'
-                    : 'text-gray-400 hover:text-gray-200')
-                }
+                onClick={() => setState((prev) => ({ ...prev, portfolioFilter: 'completed' }))}
+                className={'py-2 text-xs font-semibold rounded-lg ' + (state.portfolioFilter === 'completed' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')}
               >
-                Eski İşler ({projectCounts.completed})
+                Eski ({projectCounts.completed})
               </button>
             </div>
 
             {filteredProjects.length === 0 ? (
-              <div className="bg-gray-900 border border-dashed border-gray-800 rounded-2xl p-8 text-center space-y-3">
-                <p className="text-sm font-semibold text-gray-300">
-                  Bu filtrede görüntülenecek proje yok.
-                </p>
-                <div className="flex justify-center gap-2">
-                  {state.portfolioFilter !== 'all' && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setState((prev) => ({ ...prev, portfolioFilter: 'all' }))
-                      }
-                      className="px-3.5 py-2 rounded-xl bg-gray-800 text-xs font-semibold text-gray-200 hover:bg-gray-700 transition"
-                    >
-                      Tümünü Göster
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={openNewProjectModal}
-                    className="px-3.5 py-2 rounded-xl bg-blue-600 text-xs font-semibold text-white hover:bg-blue-500 transition"
-                  >
-                    + Yeni Proje Ekle
-                  </button>
-                </div>
+              <div className="bg-gray-800 border border-dashed border-gray-700 rounded-2xl p-8 text-center space-y-3">
+                <p className="text-sm text-gray-300">Bu filtrede proje yok.</p>
+                <button
+                  type="button"
+                  onClick={openNewProjectModal}
+                  className="px-4 py-2 rounded-xl bg-blue-600 text-xs font-semibold text-white"
+                >
+                  + Yeni Proje Ekle
+                </button>
               </div>
             ) : (
               <div className="space-y-3">
@@ -2386,9 +1735,7 @@ function PmtpSahaApp() {
                     }}
                     onToggleStatus={handleToggleProjectStatus}
                     onEdit={openEditProjectModal}
-                    onRequestDelete={(proj) =>
-                      setConfirmDialog({ type: 'delete-project', project: proj })
-                    }
+                    onRequestDelete={(proj) => setConfirmDialog({ type: 'delete-project', project: proj })}
                   />
                 ))}
               </div>
@@ -2396,1360 +1743,754 @@ function PmtpSahaApp() {
           </section>
         )}
 
-        {/* ==================================================================
-            2. SEKME: GÜNLÜK SAHA RAPORU
-           ================================================================== */}
+        {/* 2. GÜNLÜK RAPOR */}
         {state.activeTab === 'report' && (
           <section className="space-y-4">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>
-                <h2 className="text-lg font-bold text-white">
-                  Günlük Saha Raporu
-                </h2>
-                <p className="text-xs text-gray-400">
-                  {activeProject
-                    ? activeProject.name
-                    : 'Önce Portföy sekmesinden şantiye seçin'}
-                </p>
+                <h2 className="text-lg font-bold text-white">Günlük Saha Raporu</h2>
+                <p className="text-xs text-gray-400">{activeProject ? activeProject.name : 'Aktif proje seçilmedi'}</p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={handleCopyReport}
-                  className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-semibold px-3 py-2.5 rounded-xl transition"
+                  onClick={async () => {
+                    const ok = await copyTextToClipboard(buildReportText());
+                    showToast(ok ? 'Rapor kopyalandı' : 'Kopyalama başarısız');
+                  }}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3 py-2 rounded-xl"
                 >
-                  <Icon.Copy className="w-4 h-4" />
                   Kopyala
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    handleShareText(
-                      `Günlük Rapor - ${formatDateTR(reportDate)}`,
-                      buildReportText()
-                    )
-                  }
-                  aria-label="Raporu paylaş"
-                  className="inline-flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 text-gray-100 border border-gray-700 text-xs font-semibold px-3 py-2.5 rounded-xl transition"
+                  onClick={() => handleShareText(`Günlük Rapor - ${formatDateTR(reportDate)}`, buildReportText())}
+                  className="bg-gray-800 hover:bg-gray-700 text-gray-100 border border-gray-700 text-xs font-semibold px-3 py-2 rounded-xl"
                 >
-                  <Icon.Share className="w-4 h-4" />
                   Paylaş
                 </button>
               </div>
             </div>
 
-            {!activeProject && (
-              <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-3.5 text-xs text-amber-200 flex items-center justify-between gap-3">
-                <span>
-                  Aktif bir proje seçilmediği için rapor genel şablonda
-                  saklanacaktır.
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setState((prev) => ({ ...prev, activeTab: 'portfolio' }))
-                  }
-                  className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 font-semibold text-amber-200 flex-shrink-0"
-                >
-                  Proje Seç
-                </button>
-              </div>
-            )}
-
-            <div className="bg-gray-900 border border-gray-800 rounded-2xl p-4 space-y-4">
+            <div className="bg-gray-800 border border-gray-700/80 rounded-2xl p-4 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-400 mb-1.5">
-                    Rapor Tarihi
-                  </label>
+                  <label className="block text-xs font-semibold text-gray-400 mb-1.5">Rapor Tarihi</label>
                   <input
                     type="date"
                     value={reportDate}
                     onChange={(e) => setReportDate(e.target.value)}
-                    className="w-full bg-gray-950 border border-gray-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
+                    className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-400 mb-1.5">
-                    Hava Durumu
-                  </label>
+                  <label className="block text-xs font-semibold text-gray-400 mb-1.5">Hava Durumu</label>
                   <select
                     value={currentReport.weather}
                     onChange={(e) => updateReportField('weather', e.target.value)}
-                    className="w-full bg-gray-950 border border-gray-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
+                    className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
                   >
                     {WEATHER_OPTIONS.map((w) => (
-                      <option key={w} value={w}>
-                        {w}
-                      </option>
+                      <option key={w} value={w}>{w}</option>
                     ))}
                   </select>
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-gray-800">
-                <div className="flex items-center justify-between gap-2 mb-2.5">
-                  <label className="text-xs font-semibold text-gray-300">
-                    Saha Sıcaklık Değerleri (°C)
-                  </label>
+              <div className="pt-2 border-t border-gray-700/60">
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-xs font-semibold text-gray-300">Sıcaklık (°C)</label>
                   {hasSubZeroRisk && (
-                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                      ❄️ Sıfır Altı / Don Riski
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                      ❄️ Don Riski
                     </span>
                   )}
                 </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* Gündüz Sıcaklık */}
-                  <div className="bg-gray-950/90 border border-gray-800 rounded-xl p-3">
-                    <span className="block text-[11px] text-gray-400 mb-1.5">
-                      Gündüz / Ortalama (°C)
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => toggleTemperatureSign('tempDay')}
-                        aria-label="Gündüz sıcaklık işaretini değiştir"
-                        className="px-2.5 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-blue-400 font-bold text-sm border border-gray-700 transition"
-                      >
-                        ±
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => stepTemperature('tempDay', -1)}
-                        aria-label="Gündüz sıcaklığını 1 derece azalt"
-                        className="px-2.5 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-200 font-bold text-sm border border-gray-700 transition"
-                      >
-                        −
-                      </button>
-                      <input
-                        type="text"
-                        inputMode="text"
-                        placeholder="-4.5"
-                        value={currentReport.tempDay}
-                        onChange={(e) =>
-                          updateReportField(
-                            'tempDay',
-                            sanitizeTemperatureInput(e.target.value)
-                          )
-                        }
-                        className="w-full text-center font-bold text-base tabular-nums bg-gray-900 border border-gray-700 rounded-lg py-1.5 px-2 text-white focus:outline-none focus:border-blue-500"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => stepTemperature('tempDay', 1)}
-                        aria-label="Gündüz sıcaklığını 1 derece artır"
-                        className="px-2.5 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-200 font-bold text-sm border border-gray-700 transition"
-                      >
-                        +
-                      </button>
+                  {(['tempDay', 'tempNight'] as const).map((field) => (
+                    <div key={field} className="bg-gray-900 border border-gray-700 rounded-xl p-3">
+                      <span className="block text-[11px] text-gray-400 mb-1.5">
+                        {field === 'tempDay' ? 'Gündüz / Ortalama (°C)' : 'Gece / En Düşük (°C)'}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => toggleTempSign(field)}
+                          aria-label="İşaret değiştir"
+                          className="px-2.5 py-2 rounded-lg bg-gray-800 text-blue-400 font-bold text-sm border border-gray-700"
+                        >
+                          ±
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => stepTemp(field, -1)}
+                          aria-label="1 derece azalt"
+                          className="px-2.5 py-2 rounded-lg bg-gray-800 text-gray-200 font-bold text-sm border border-gray-700"
+                        >
+                          −
+                        </button>
+                        <input
+                          type="text"
+                          inputMode="text"
+                          placeholder={field === 'tempDay' ? '-4.5' : '-12'}
+                          value={currentReport[field]}
+                          onChange={(e) => updateReportField(field, sanitizeTemperatureInput(e.target.value))}
+                          className="w-full text-center font-bold text-base bg-gray-800 border border-gray-600 rounded-lg py-1.5 px-2 text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => stepTemp(field, 1)}
+                          aria-label="1 derece artır"
+                          className="px-2.5 py-2 rounded-lg bg-gray-800 text-gray-200 font-bold text-sm border border-gray-700"
+                        >
+                          +
+                        </button>
+                      </div>
                     </div>
-                  </div>
-
-                  {/* Gece Sıcaklık */}
-                  <div className="bg-gray-950/90 border border-gray-800 rounded-xl p-3">
-                    <span className="block text-[11px] text-gray-400 mb-1.5">
-                      Gece / En Düşük (°C)
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => toggleTemperatureSign('tempNight')}
-                        aria-label="Gece sıcaklık işaretini değiştir"
-                        className="px-2.5 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-blue-400 font-bold text-sm border border-gray-700 transition"
-                      >
-                        ±
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => stepTemperature('tempNight', -1)}
-                        aria-label="Gece sıcaklığını 1 derece azalt"
-                        className="px-2.5 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-200 font-bold text-sm border border-gray-700 transition"
-                      >
-                        −
-                      </button>
-                      <input
-                        type="text"
-                        inputMode="text"
-                        placeholder="-12"
-                        value={currentReport.tempNight}
-                        onChange={(e) =>
-                          updateReportField(
-                            'tempNight',
-                            sanitizeTemperatureInput(e.target.value)
-                          )
-                        }
-                        className="w-full text-center font-bold text-base tabular-nums bg-gray-900 border border-gray-700 rounded-lg py-1.5 px-2 text-white focus:outline-none focus:border-blue-500"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => stepTemperature('tempNight', 1)}
-                        aria-label="Gece sıcaklığını 1 derece artır"
-                        className="px-2.5 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-200 font-bold text-sm border border-gray-700 transition"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
+                  ))}
                 </div>
               </div>
             </div>
 
-            <div className="bg-gray-900 border border-gray-800 rounded-2xl p-4 space-y-4">
+            <div className="bg-gray-800 border border-gray-700/80 rounded-2xl p-4 space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-gray-300 mb-1.5">
-                  Bugün Yapılan İşler
-                </label>
+                <label className="block text-xs font-semibold text-gray-300 mb-1.5">Bugün Yapılan İşler</label>
                 <textarea
                   rows={3}
                   value={currentReport.done}
                   onChange={(e) => updateReportField('done', e.target.value)}
                   placeholder="Yapılan imalatları yazın..."
-                  className="w-full bg-gray-950 border border-gray-700/80 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500"
+                  className="w-full bg-gray-900 border border-gray-700 rounded-xl p-3 text-sm text-white"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-300 mb-1.5">
-                  Yarın Planlanan İşler
-                </label>
+                <label className="block text-xs font-semibold text-gray-300 mb-1.5">Yarın Planlanan İşler</label>
                 <textarea
                   rows={3}
                   value={currentReport.planned}
                   onChange={(e) => updateReportField('planned', e.target.value)}
                   placeholder="Planlanan işleri yazın..."
-                  className="w-full bg-gray-950 border border-gray-700/80 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500"
+                  className="w-full bg-gray-900 border border-gray-700 rounded-xl p-3 text-sm text-white"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-300 mb-1.5">
-                  Saha Notları / Eksikler / İSG
-                </label>
+                <label className="block text-xs font-semibold text-gray-300 mb-1.5">Saha Notları</label>
                 <textarea
                   rows={2}
                   value={currentReport.notes}
                   onChange={(e) => updateReportField('notes', e.target.value)}
-                  placeholder="Ek notlar, teslimatlar veya uyarılar..."
-                  className="w-full bg-gray-950 border border-gray-700/80 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500"
+                  placeholder="Ek notlar..."
+                  className="w-full bg-gray-900 border border-gray-700 rounded-xl p-3 text-sm text-white"
                 />
               </div>
-              <div className="flex items-center justify-between gap-3 pt-1">
-                <span className="text-[11px] text-gray-400">
-                  ● Değişiklikler otomatik kaydedilir
-                </span>
-                <button
-                  type="button"
-                  onClick={() => showToast('Günlük rapor kaydedildi')}
-                  className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-sm transition"
-                >
-                  Kaydet
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => showToast('Rapor kaydedildi')}
+                className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-sm"
+              >
+                Raporu Kaydet
+              </button>
             </div>
           </section>
         )}
 
-        {/* ==================================================================
-            3. SEKME: PROJE BAZLI PUANTAJ & AYLIK ÖZET
-           ================================================================== */}
+        {/* 3. PUANTAJ */}
         {state.activeTab === 'timesheet' && (
           <section className="space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-lg font-bold text-white">Puantaj</h2>
-                <p className="text-xs text-gray-400 truncate max-w-[220px] sm:max-w-sm">
-                  {activeProject
-                    ? `Proje: ${activeProject.name}`
-                    : 'Önce Portföy sekmesinden şantiye seçin'}
+                <p className="text-xs text-gray-400 truncate max-w-[210px] sm:max-w-sm">
+                  {activeProject ? `Proje: ${activeProject.name}` : 'Aktif proje seçilmedi'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={openNewWorkerModal}
-                className="bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-lg shadow-blue-900/30 transition flex-shrink-0"
+                className="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3.5 py-2.5 rounded-xl flex-shrink-0"
               >
                 + Personel Ekle
               </button>
             </div>
 
-            {!activeProject && (
-              <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-3.5 text-xs text-amber-200 flex items-center justify-between gap-3">
-                <span>
-                  Şantiye seçilmediği için puantaj genel havuza kaydedilir.
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setState((prev) => ({ ...prev, activeTab: 'portfolio' }))
-                  }
-                  className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 font-semibold text-amber-200 flex-shrink-0"
-                >
-                  Proje Seç
-                </button>
-              </div>
-            )}
-
-            {/* Görünüm Geçişi: Günlük Giriş | Aylık Özet */}
-            <div className="grid grid-cols-2 gap-1.5 bg-gray-900 p-1 rounded-xl border border-gray-800">
+            <div className="grid grid-cols-2 gap-1.5 bg-gray-800/80 p-1 rounded-xl border border-gray-700/60">
               <button
                 type="button"
                 onClick={() => setTsViewMode('daily')}
-                className={
-                  'py-2 text-xs font-semibold rounded-lg transition ' +
-                  (tsViewMode === 'daily'
-                    ? 'bg-gray-800 text-white shadow'
-                    : 'text-gray-400 hover:text-gray-200')
-                }
+                className={'py-2 text-xs font-semibold rounded-lg ' + (tsViewMode === 'daily' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')}
               >
                 Günlük Giriş
               </button>
               <button
                 type="button"
                 onClick={() => setTsViewMode('monthly')}
-                className={
-                  'py-2 text-xs font-semibold rounded-lg transition ' +
-                  (tsViewMode === 'monthly'
-                    ? 'bg-gray-800 text-white shadow'
-                    : 'text-gray-400 hover:text-gray-200')
-                }
+                className={'py-2 text-xs font-semibold rounded-lg ' + (tsViewMode === 'monthly' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')}
               >
-                Aylık Özet (Hakediş)
+                Aylık Özet
               </button>
             </div>
 
-            {/* Ortak Filtre Kartı */}
-            <div className="bg-gray-900 border border-gray-800 rounded-2xl p-4 space-y-3">
+            <div className="bg-gray-800 border border-gray-700/80 rounded-2xl p-4 space-y-3">
               {tsViewMode === 'daily' ? (
                 <div>
-                  <label className="block text-xs font-semibold text-gray-400 mb-1.5">
-                    Puantaj Tarihi
-                  </label>
+                  <label className="block text-xs font-semibold text-gray-400 mb-1.5">Puantaj Tarihi</label>
                   <input
                     type="date"
                     value={tsDate}
                     onChange={(e) => setTsDate(e.target.value)}
-                    className="w-full bg-gray-950 border border-gray-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
+                    className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
                   />
                 </div>
               ) : (
                 <div>
-                  <label className="block text-xs font-semibold text-gray-400 mb-1.5">
-                    Özet Dönemi (Ay)
-                  </label>
+                  <label className="block text-xs font-semibold text-gray-400 mb-1.5">Özet Ayı</label>
                   <input
                     type="month"
                     value={tsMonth}
                     onChange={(e) => setTsMonth(e.target.value)}
-                    className="w-full bg-gray-950 border border-gray-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
+                    className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
                   />
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-semibold text-blue-400">
-                      Firma Filtresi
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => openCategoryManager('company')}
-                      className="text-[11px] font-semibold text-blue-400 hover:text-blue-300"
-                    >
+                    <label className="text-xs font-semibold text-blue-400">Firma</label>
+                    <button type="button" onClick={() => openCategoryManager('company')} className="text-[11px] font-semibold text-blue-400">
                       Yönet / Ekle
                     </button>
                   </div>
                   <select
                     value={selectedCompanyFilter}
                     onChange={(e) => setSelectedCompanyFilter(e.target.value)}
-                    className="w-full bg-gray-950 border border-blue-500/40 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-blue-400"
+                    className="w-full bg-gray-900 border border-blue-500/40 rounded-xl px-3 py-2.5 text-sm text-white"
                   >
-                    <option value="ALL">
-                      Tüm Firmalar ({state.companies.length})
-                    </option>
+                    <option value="ALL">Tüm Firmalar ({state.companies.length})</option>
                     {state.companies.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
+                      <option key={c} value={c}>{c}</option>
                     ))}
                   </select>
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-semibold text-amber-400">
-                      Ekip Filtresi
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => openCategoryManager('team')}
-                      className="text-[11px] font-semibold text-amber-400 hover:text-amber-300"
-                    >
+                    <label className="text-xs font-semibold text-amber-400">Ekip</label>
+                    <button type="button" onClick={() => openCategoryManager('team')} className="text-[11px] font-semibold text-amber-400">
                       Yönet / Ekle
                     </button>
                   </div>
                   <select
                     value={selectedTeamFilter}
                     onChange={(e) => setSelectedTeamFilter(e.target.value)}
-                    className="w-full bg-gray-950 border border-amber-500/40 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
+                    className="w-full bg-gray-900 border border-amber-500/40 rounded-xl px-3 py-2.5 text-sm text-white"
                   >
-                    <option value="ALL">
-                      Tüm Ekipler ({state.teams.length})
-                    </option>
+                    <option value="ALL">Tüm Ekipler ({state.teams.length})</option>
                     {state.teams.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
+                      <option key={t} value={t}>{t}</option>
                     ))}
                   </select>
                 </div>
               </div>
 
-              {/* Dışa Aktarma Aksiyonları */}
-              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-800">
+              <div className="flex flex-wrap gap-2 pt-2 border-t border-gray-700/60">
                 <button
                   type="button"
                   onClick={async () => {
-                    const txt =
-                      tsViewMode === 'daily'
-                        ? buildDailyTimesheetText()
-                        : buildMonthlyTimesheetText();
-                    const ok = await copyTextToClipboard(txt);
-                    showToast(
-                      ok
-                        ? 'Puantaj özeti panoya kopyalandı'
-                        : 'Kopyalama başarısız'
-                    );
+                    const ok = await copyTextToClipboard(buildTimesheetText());
+                    showToast(ok ? 'Puantaj kopyalandı' : 'Kopyalama başarısız');
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 transition"
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-900 hover:bg-gray-700 text-gray-200 border border-gray-700"
                 >
-                  <Icon.Copy className="w-3.5 h-3.5" />
                   Kopyala
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    const txt =
-                      tsViewMode === 'daily'
-                        ? buildDailyTimesheetText()
-                        : buildMonthlyTimesheetText();
-                    handleShareText(
-                      tsViewMode === 'daily'
-                        ? `Puantaj - ${formatDateTR(tsDate)}`
-                        : `Aylık Puantaj - ${tsMonth}`,
-                      txt
-                    );
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 transition"
+                  onClick={() => handleShareText('Puantaj Özeti', buildTimesheetText())}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-900 hover:bg-gray-700 text-gray-200 border border-gray-700"
                 >
-                  <Icon.Share className="w-3.5 h-3.5" />
                   Paylaş
                 </button>
                 <button
                   type="button"
-                  onClick={
-                    tsViewMode === 'daily'
-                      ? handleExportDailyCSV
-                      : handleExportMonthlyCSV
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition"
+                  onClick={handleExportCSV}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
                 >
-                  <Icon.Download className="w-3.5 h-3.5" />
                   Excel (CSV)
                 </button>
               </div>
             </div>
 
-            {/* GÜNLÜK GİRİŞ GÖRÜNÜMÜ */}
-            {tsViewMode === 'daily' && (
+            {tsViewMode === 'daily' ? (
               <>
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="bg-gray-900 border border-gray-800 rounded-2xl p-3 text-center">
-                    <span className="block text-[11px] text-gray-400">
-                      İşaretli
-                    </span>
-                    <span className="text-lg sm:text-xl font-extrabold text-white mt-0.5 block tabular-nums">
-                      {dailyStats.markedCount}/{dailyStats.totalWorkers}
-                    </span>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="bg-gray-800 border border-gray-700/70 rounded-2xl p-3 text-center">
+                    <span className="block text-[11px] text-gray-400">İşaretli</span>
+                    <span className="text-lg font-extrabold text-white block">{dailyStats.markedCount}/{dailyStats.totalWorkers}</span>
                   </div>
-                  <div className="bg-gray-900 border border-gray-800 rounded-2xl p-3 text-center">
-                    <span className="block text-[11px] text-gray-400">
-                      Adam-Gün
-                    </span>
-                    <span className="text-lg sm:text-xl font-extrabold text-emerald-400 mt-0.5 block tabular-nums">
-                      {dailyStats.totalManDays.toFixed(1)}
-                    </span>
+                  <div className="bg-gray-800 border border-gray-700/70 rounded-2xl p-3 text-center">
+                    <span className="block text-[11px] text-gray-400">Adam-Gün</span>
+                    <span className="text-lg font-extrabold text-emerald-400 block">{dailyStats.totalManDays.toFixed(1)}</span>
                   </div>
-                  <div className="bg-gray-900 border border-gray-800 rounded-2xl p-3 text-center">
-                    <span className="block text-[11px] text-gray-400">
-                      Mesai
-                    </span>
-                    <span className="text-lg sm:text-xl font-extrabold text-amber-400 mt-0.5 block tabular-nums">
-                      {dailyStats.totalOvertime} sa
-                    </span>
+                  <div className="bg-gray-800 border border-gray-700/70 rounded-2xl p-3 text-center">
+                    <span className="block text-[11px] text-gray-400">Mesai</span>
+                    <span className="text-lg font-extrabold text-amber-400 block">{dailyStats.totalOvertime} sa</span>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-900/70 border border-gray-800 rounded-xl px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-2 bg-gray-800 border border-gray-700/70 rounded-xl px-3 py-2">
                   <span className="text-xs text-gray-400">
-                    {dailyStats.unmarkedCount > 0
-                      ? `${dailyStats.unmarkedCount} personel henüz işaretlenmedi`
-                      : 'Tüm filtreli personel işaretlendi'}
+                    {dailyStats.unmarkedCount > 0 ? `${dailyStats.unmarkedCount} kişi işaretlenmedi` : 'Tümü işaretli'}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex gap-1.5">
                     <button
                       type="button"
                       onClick={handleClearFilteredDay}
-                      className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-700 transition"
+                      className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-gray-900 text-gray-300 border border-gray-700"
                     >
                       Temizle
                     </button>
                     <button
                       type="button"
-                      onClick={handleMarkAllFilteredPresent}
-                      className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 transition"
+                      onClick={handleMarkAllPresent}
+                      className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
                     >
-                      ✓ Tam Gün (1.0)
+                      ✓ Tam (1.0)
                     </button>
                   </div>
                 </div>
 
-                {filteredWorkers.length === 0 ? (
-                  <div className="bg-gray-900 border border-dashed border-gray-800 rounded-2xl p-8 text-center space-y-3">
-                    <p className="text-sm font-semibold text-gray-300">
-                      Filtreye uygun personel bulunamadı.
-                    </p>
-                    <div className="flex justify-center gap-2">
-                      {(selectedCompanyFilter !== 'ALL' ||
-                        selectedTeamFilter !== 'ALL') && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedCompanyFilter('ALL');
-                            setSelectedTeamFilter('ALL');
-                          }}
-                          className="px-3.5 py-2 rounded-xl bg-gray-800 text-xs font-semibold text-gray-200 hover:bg-gray-700 transition"
-                        >
-                          Filtreleri Temizle
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={openNewWorkerModal}
-                        className="px-3.5 py-2 rounded-xl bg-blue-600 text-xs font-semibold text-white hover:bg-blue-500 transition"
-                      >
-                        + Personel Ekle
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {filteredWorkers.map((worker) => {
-                      const rec = dayAttendance[worker.id] || {
-                        status: null,
-                        overtime: 0,
-                      };
-                      return (
-                        <div
-                          key={worker.id}
-                          className={
-                            'bg-gray-900 border rounded-2xl p-4 space-y-3 transition ' +
-                            (rec.status === null
-                              ? 'border-gray-800'
-                              : rec.status === 1
-                                ? 'border-emerald-500/30'
-                                : rec.status === 0.5
-                                  ? 'border-amber-500/30'
-                                  : 'border-red-500/30')
-                          }
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <h4 className="text-sm font-bold text-white truncate">
-                                  {worker.name}
-                                </h4>
-                                {rec.status === null && (
-                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-gray-800 text-gray-400 border border-gray-700">
-                                    İşaretlenmedi
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-xs text-gray-400 mt-0.5">
-                                {worker.role}
-                              </p>
+                <div className="space-y-3">
+                  {filteredWorkers.map((worker) => {
+                    const rec = dayAttendance[worker.id] || { status: null, overtime: 0 };
+                    return (
+                      <div key={worker.id} className="bg-gray-800 border border-gray-700/80 rounded-2xl p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h4 className="text-sm font-bold text-white truncate">{worker.name}</h4>
+                              {rec.status === null && (
+                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-gray-700 text-gray-300">
+                                  İşaretlenmedi
+                                </span>
+                              )}
                             </div>
-                            <div className="flex items-center gap-1 flex-shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => openEditWorkerModal(worker)}
-                                aria-label={`${worker.name} bilgilerini düzenle`}
-                                className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition"
-                              >
-                                <Icon.Edit className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setConfirmDialog({
-                                    type: 'delete-worker',
-                                    worker,
-                                  })
-                                }
-                                aria-label={`${worker.name} personelini çıkar`}
-                                className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition"
-                              >
-                                <Icon.Trash className="w-4 h-4" />
-                              </button>
-                            </div>
+                            <p className="text-xs text-gray-400">{worker.role}</p>
                           </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <div className="bg-blue-500/10 border border-blue-500/25 rounded-xl px-2.5 py-1.5">
-                              <span className="block text-[10px] font-semibold uppercase text-blue-400">
-                                Firma
-                              </span>
-                              <select
-                                value={worker.company}
-                                onChange={(e) =>
-                                  handleUpdateWorkerAffiliation(
-                                    worker.id,
-                                    'company',
-                                    e.target.value
-                                  )
-                                }
-                                aria-label={`${worker.name} firması`}
-                                className="w-full bg-transparent text-xs font-semibold text-blue-100 focus:outline-none mt-0.5"
-                              >
-                                {state.companies.map((c) => (
-                                  <option
-                                    key={c}
-                                    value={c}
-                                    className="bg-gray-900 text-white"
-                                  >
-                                    {c}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-
-                            <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl px-2.5 py-1.5">
-                              <span className="block text-[10px] font-semibold uppercase text-amber-400">
-                                Ekip
-                              </span>
-                              <select
-                                value={worker.team}
-                                onChange={(e) =>
-                                  handleUpdateWorkerAffiliation(
-                                    worker.id,
-                                    'team',
-                                    e.target.value
-                                  )
-                                }
-                                aria-label={`${worker.name} ekibi`}
-                                className="w-full bg-transparent text-xs font-semibold text-amber-100 focus:outline-none mt-0.5"
-                              >
-                                {state.teams.map((t) => (
-                                  <option
-                                    key={t}
-                                    value={t}
-                                    className="bg-gray-900 text-white"
-                                  >
-                                    {t}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-800">
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleSetAttendance(worker.id, 1)}
-                                title="Tekrar basarak işareti kaldırabilirsiniz"
-                                className={
-                                  'px-3 py-1.5 rounded-xl text-xs font-bold transition ' +
-                                  (rec.status === 1
-                                    ? 'bg-emerald-600 text-white shadow'
-                                    : 'bg-gray-950 text-gray-400 border border-gray-700 hover:text-gray-200')
-                                }
-                              >
-                                Tam (1.0)
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleSetAttendance(worker.id, 0.5)
-                                }
-                                title="Tekrar basarak işareti kaldırabilirsiniz"
-                                className={
-                                  'px-3 py-1.5 rounded-xl text-xs font-bold transition ' +
-                                  (rec.status === 0.5
-                                    ? 'bg-amber-600 text-white shadow'
-                                    : 'bg-gray-950 text-gray-400 border border-gray-700 hover:text-gray-200')
-                                }
-                              >
-                                Yarım (0.5)
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleSetAttendance(worker.id, 0)}
-                                title="Tekrar basarak işareti kaldırabilirsiniz"
-                                className={
-                                  'px-3 py-1.5 rounded-xl text-xs font-bold transition ' +
-                                  (rec.status === 0
-                                    ? 'bg-red-600 text-white shadow'
-                                    : 'bg-gray-950 text-gray-400 border border-gray-700 hover:text-gray-200')
-                                }
-                              >
-                                Yok (0)
-                              </button>
-                            </div>
-
-                            <div className="flex items-center gap-1.5 bg-gray-950 border border-gray-700/80 rounded-xl px-2 py-1">
-                              <span className="text-[11px] text-gray-400">
-                                Mesai:
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleChangeOvertime(worker.id, -1)
-                                }
-                                aria-label={`${worker.name} mesaisini azalt`}
-                                className="w-6 h-6 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-200 font-bold text-xs transition"
-                              >
-                                −
-                              </button>
-                              <span className="text-xs font-bold text-amber-400 min-w-[30px] text-center tabular-nums">
-                                {rec.overtime}s
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleChangeOvertime(worker.id, 1)
-                                }
-                                aria-label={`${worker.name} mesaisini artır`}
-                                className="w-6 h-6 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-200 font-bold text-xs transition"
-                              >
-                                +
-                              </button>
-                            </div>
+                          <div className="flex gap-1 flex-shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openEditWorkerModal(worker)}
+                              className="px-2 py-1 rounded-lg text-[11px] font-semibold text-gray-300 bg-gray-900 border border-gray-700"
+                            >
+                              Düzenle
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDialog({ type: 'delete-worker', worker })}
+                              aria-label={`${worker.name} personelini sil`}
+                              className="px-2 py-1 rounded-lg text-xs font-bold text-gray-400 hover:text-red-400"
+                            >
+                              ✕
+                            </button>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            )}
 
-            {/* AYLIK ÖZET GÖRÜNÜMÜ */}
-            {tsViewMode === 'monthly' && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="bg-blue-500/10 border border-blue-500/25 rounded-xl px-2.5 py-1.5">
+                            <span className="block text-[10px] font-semibold uppercase text-blue-400">Firma</span>
+                            <select
+                              value={worker.company}
+                              onChange={(e) => handleUpdateAffiliation(worker.id, 'company', e.target.value)}
+                              className="w-full bg-transparent text-xs font-semibold text-blue-100 focus:outline-none mt-0.5"
+                            >
+                              {state.companies.map((c) => (
+                                <option key={c} value={c} className="bg-gray-900 text-white">{c}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl px-2.5 py-1.5">
+                            <span className="block text-[10px] font-semibold uppercase text-amber-400">Ekip</span>
+                            <select
+                              value={worker.team}
+                              onChange={(e) => handleUpdateAffiliation(worker.id, 'team', e.target.value)}
+                              className="w-full bg-transparent text-xs font-semibold text-amber-100 focus:outline-none mt-0.5"
+                            >
+                              {state.teams.map((t) => (
+                                <option key={t} value={t} className="bg-gray-900 text-white">{t}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-700/60">
+                          <div className="flex items-center gap-1.5">
+                            {([1, 0.5, 0] as const).map((val) => (
+                              <button
+                                key={val}
+                                type="button"
+                                onClick={() => handleSetAttendance(worker.id, val)}
+                                className={
+                                  'px-3 py-1.5 rounded-xl text-xs font-bold ' +
+                                  (rec.status === val
+                                    ? val === 1
+                                      ? 'bg-emerald-600 text-white'
+                                      : val === 0.5
+                                        ? 'bg-amber-600 text-white'
+                                        : 'bg-red-600 text-white'
+                                    : 'bg-gray-900 text-gray-400 border border-gray-700')
+                                }
+                              >
+                                {val === 1 ? 'Tam (1.0)' : val === 0.5 ? 'Yarım (0.5)' : 'Yok (0)'}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 bg-gray-900 border border-gray-700 rounded-xl px-2 py-1">
+                            <span className="text-[11px] text-gray-400">Mesai:</span>
+                            <button
+                              type="button"
+                              onClick={() => handleChangeOvertime(worker.id, -1)}
+                              aria-label="Mesai azalt"
+                              className="w-6 h-6 rounded-lg bg-gray-800 text-gray-200 font-bold text-xs"
+                            >
+                              −
+                            </button>
+                            <span className="text-xs font-bold text-amber-400 min-w-[28px] text-center">
+                              {rec.overtime}s
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleChangeOvertime(worker.id, 1)}
+                              aria-label="Mesai artır"
+                              className="w-6 h-6 rounded-lg bg-gray-800 text-gray-200 font-bold text-xs"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
               <div className="space-y-3">
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="bg-gray-900 border border-gray-800 rounded-2xl p-3 text-center">
-                    <span className="block text-[11px] text-gray-400">
-                      Kayıtlı Gün
-                    </span>
-                    <span className="text-lg sm:text-xl font-extrabold text-white mt-0.5 block tabular-nums">
-                      {monthlySummary.recordedDayCount}
-                    </span>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="bg-gray-800 border border-gray-700/70 rounded-2xl p-3 text-center">
+                    <span className="block text-[11px] text-gray-400">Kayıtlı Gün</span>
+                    <span className="text-lg font-extrabold text-white block">{monthlySummary.recordedDayCount}</span>
                   </div>
-                  <div className="bg-gray-900 border border-gray-800 rounded-2xl p-3 text-center">
-                    <span className="block text-[11px] text-gray-400">
-                      Toplam AG
-                    </span>
-                    <span className="text-lg sm:text-xl font-extrabold text-emerald-400 mt-0.5 block tabular-nums">
-                      {monthlySummary.totals.manDays.toFixed(1)}
-                    </span>
+                  <div className="bg-gray-800 border border-gray-700/70 rounded-2xl p-3 text-center">
+                    <span className="block text-[11px] text-gray-400">Toplam AG</span>
+                    <span className="text-lg font-extrabold text-emerald-400 block">{monthlySummary.totals.manDays.toFixed(1)}</span>
                   </div>
-                  <div className="bg-gray-900 border border-gray-800 rounded-2xl p-3 text-center">
-                    <span className="block text-[11px] text-gray-400">
-                      Toplam Mesai
-                    </span>
-                    <span className="text-lg sm:text-xl font-extrabold text-amber-400 mt-0.5 block tabular-nums">
-                      {monthlySummary.totals.overtime} sa
-                    </span>
+                  <div className="bg-gray-800 border border-gray-700/70 rounded-2xl p-3 text-center">
+                    <span className="block text-[11px] text-gray-400">Mesai</span>
+                    <span className="text-lg font-extrabold text-amber-400 block">{monthlySummary.totals.overtime} sa</span>
                   </div>
                 </div>
 
-                {monthlySummary.rows.length === 0 ? (
-                  <div className="bg-gray-900 border border-dashed border-gray-800 rounded-2xl p-8 text-center text-sm text-gray-400">
-                    Filtreye uygun personel bulunamadı.
-                  </div>
-                ) : (
-                  <div className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="bg-gray-950/80 border-b border-gray-800 text-[11px] uppercase tracking-wider text-gray-400">
-                            <th className="py-3 px-3.5 font-semibold">Personel</th>
-                            <th className="py-3 px-2 font-semibold text-center">
-                              T
-                            </th>
-                            <th className="py-3 px-2 font-semibold text-center">
-                              Y
-                            </th>
-                            <th className="py-3 px-2 font-semibold text-center">
-                              Yok
-                            </th>
-                            <th className="py-3 px-2.5 font-semibold text-right">
-                              AG
-                            </th>
-                            <th className="py-3 px-3.5 font-semibold text-right">
-                              Mesai
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-800/80 text-xs">
-                          {monthlySummary.rows.map((row) => (
-                            <tr
-                              key={row.worker.id}
-                              className="hover:bg-gray-800/40 transition"
-                            >
-                              <td className="py-3 px-3.5">
-                                <div className="font-bold text-white whitespace-nowrap">
-                                  {row.worker.name}
-                                </div>
-                                <div className="text-[10px] text-gray-400 truncate max-w-[160px]">
-                                  {row.worker.team}
-                                </div>
-                              </td>
-                              <td className="py-3 px-2 text-center font-semibold text-emerald-400 tabular-nums">
-                                {row.fullDays}
-                              </td>
-                              <td className="py-3 px-2 text-center font-semibold text-amber-400 tabular-nums">
-                                {row.halfDays}
-                              </td>
-                              <td className="py-3 px-2 text-center font-semibold text-red-400 tabular-nums">
-                                {row.absentDays}
-                              </td>
-                              <td className="py-3 px-2.5 text-right font-extrabold text-white tabular-nums">
-                                {row.totalManDays.toFixed(1)}
-                              </td>
-                              <td className="py-3 px-3.5 text-right font-bold text-amber-300 tabular-nums">
-                                {row.totalOvertime}s
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                        <tfoot>
-                          <tr className="bg-gray-950 border-t border-gray-700 text-xs font-extrabold">
-                            <td className="py-3 px-3.5 text-gray-300">TOPLAM</td>
-                            <td className="py-3 px-2 text-center text-emerald-400 tabular-nums">
-                              {monthlySummary.totals.fullDays}
-                            </td>
-                            <td className="py-3 px-2 text-center text-amber-400 tabular-nums">
-                              {monthlySummary.totals.halfDays}
-                            </td>
-                            <td className="py-3 px-2 text-center text-red-400 tabular-nums">
-                              {monthlySummary.totals.absentDays}
-                            </td>
-                            <td className="py-3 px-2.5 text-right text-emerald-300 tabular-nums">
-                              {monthlySummary.totals.manDays.toFixed(1)}
-                            </td>
-                            <td className="py-3 px-3.5 text-right text-amber-400 tabular-nums">
-                              {monthlySummary.totals.overtime}s
-                            </td>
-                          </tr>
-                        </tfoot>
-                      </table>
-                    </div>
-                  </div>
-                )}
+                <div className="bg-gray-800 border border-gray-700/80 rounded-2xl overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-gray-900 border-b border-gray-700 text-[11px] text-gray-400 uppercase">
+                        <th className="py-2.5 px-3">Personel</th>
+                        <th className="py-2.5 px-2 text-center">T</th>
+                        <th className="py-2.5 px-2 text-center">Y</th>
+                        <th className="py-2.5 px-2 text-center">Yok</th>
+                        <th className="py-2.5 px-2 text-right">AG</th>
+                        <th className="py-2.5 px-3 text-right">Mesai</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-700/60">
+                      {monthlySummary.rows.map((r) => (
+                        <tr key={r.worker.id}>
+                          <td className="py-2.5 px-3 font-semibold text-white whitespace-nowrap">{r.worker.name}</td>
+                          <td className="py-2.5 px-2 text-center text-emerald-400 font-semibold">{r.fullDays}</td>
+                          <td className="py-2.5 px-2 text-center text-amber-400 font-semibold">{r.halfDays}</td>
+                          <td className="py-2.5 px-2 text-center text-red-400 font-semibold">{r.absentDays}</td>
+                          <td className="py-2.5 px-2 text-right text-white font-bold">{r.totalManDays.toFixed(1)}</td>
+                          <td className="py-2.5 px-3 text-right text-amber-300 font-bold">{r.totalOvertime}s</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </section>
         )}
       </main>
 
-      {/* Alt Gezinme Menüsü */}
-      <nav className="fixed bottom-0 inset-x-0 z-30 bg-gray-950/95 backdrop-blur-lg border-t border-gray-800">
-        <div className="max-w-2xl mx-auto grid grid-cols-3 px-2 py-2">
-          <button
-            type="button"
-            onClick={() => setState((prev) => ({ ...prev, activeTab: 'portfolio' }))}
-            className={
-              'flex flex-col items-center gap-1 py-1 rounded-xl text-[11px] font-bold transition ' +
-              (state.activeTab === 'portfolio'
-                ? 'text-blue-400'
-                : 'text-gray-400 hover:text-gray-200')
-            }
-          >
-            <Icon.Portfolio className="w-5 h-5" />
-            <span>Portföy</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setState((prev) => ({ ...prev, activeTab: 'report' }))}
-            className={
-              'flex flex-col items-center gap-1 py-1 rounded-xl text-[11px] font-bold transition ' +
-              (state.activeTab === 'report'
-                ? 'text-blue-400'
-                : 'text-gray-400 hover:text-gray-200')
-            }
-          >
-            <Icon.Report className="w-5 h-5" />
-            <span>Günlük Rapor</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setState((prev) => ({ ...prev, activeTab: 'timesheet' }))}
-            className={
-              'flex flex-col items-center gap-1 py-1 rounded-xl text-[11px] font-bold transition ' +
-              (state.activeTab === 'timesheet'
-                ? 'text-blue-400'
-                : 'text-gray-400 hover:text-gray-200')
-            }
-          >
-            <Icon.Timesheet className="w-5 h-5" />
-            <span>Puantaj</span>
-          </button>
+      {/* Alt Menü */}
+      <nav className="fixed bottom-0 inset-x-0 z-30 bg-gray-900/95 backdrop-blur-md border-t border-gray-800">
+        <div className="max-w-2xl mx-auto grid grid-cols-3 px-2 py-2.5">
+          {([
+            ['portfolio', 'Portföy'],
+            ['report', 'Günlük Rapor'],
+            ['timesheet', 'Puantaj'],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setState((prev) => ({ ...prev, activeTab: key }))}
+              className={'py-1.5 text-xs font-bold ' + (state.activeTab === key ? 'text-blue-400' : 'text-gray-400')}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </nav>
 
-      {/* ====================================================================
-          MODAL: PROJE EKLE / DÜZENLE
-         ==================================================================== */}
-      <Modal
-        isOpen={projectModalOpen}
-        onClose={() => setProjectModalOpen(false)}
-        title={editingProjectId ? 'Projeyi Düzenle' : 'Yeni Proje Ekle'}
-        subtitle="Durum, tarih aralığı ve fiziki ilerleme yüzdesi"
-      >
-        <form onSubmit={handleSaveProject} className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-gray-400 mb-1">
-              Proje Adı
-            </label>
-            <input
-              type="text"
-              value={projName}
-              onChange={(e) => setProjName(e.target.value)}
-              placeholder="Örn: Beysukent Konutları 3. Etap"
-              className="w-full bg-gray-950 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
-              autoFocus
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-gray-400 mb-1">
-              Konum / Şantiye
-            </label>
-            <input
-              type="text"
-              value={projLoc}
-              onChange={(e) => setProjLoc(e.target.value)}
-              placeholder="Örn: Çankaya / Ankara"
-              className="w-full bg-gray-950 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-gray-400 mb-1">
-                Tarih Aralığı
-              </label>
-              <input
-                type="text"
-                value={projDateRange}
-                onChange={(e) => setProjDateRange(e.target.value)}
-                placeholder="Örn: Ocak 2026 - Devam Ediyor"
-                className="w-full bg-gray-950 border border-gray-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-400 mb-1">
-                Durum
-              </label>
-              <select
-                value={projStatus}
-                onChange={(e) => {
-                  const next = e.target.value as 'active' | 'completed';
-                  setProjStatus(next);
-                  if (next === 'completed') setProjProgress(100);
-                  else if (projProgress === 100) setProjProgress(90);
-                }}
-                className="w-full bg-gray-950 border border-gray-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
-              >
-                <option value="active">Devam Eden Aktif İş</option>
-                <option value="completed">Eski İş / Tamamlandı</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="bg-gray-950 border border-gray-800 rounded-xl p-3 space-y-2">
+      {/* MODAL: Proje Ekle / Düzenle */}
+      <Modal isOpen={projectModalOpen} onClose={() => setProjectModalOpen(false)} title={editingProjectId ? 'Projeyi Düzenle' : 'Yeni Proje Ekle'}>
+        <form onSubmit={handleSaveProject} className="space-y-3">
+          <input
+            type="text"
+            value={projName}
+            onChange={(e) => setProjName(e.target.value)}
+            placeholder="Proje Adı"
+            className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+          />
+          <input
+            type="text"
+            value={projLoc}
+            onChange={(e) => setProjLoc(e.target.value)}
+            placeholder="Konum / Şantiye"
+            className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+          />
+          <input
+            type="text"
+            value={projDateRange}
+            onChange={(e) => setProjDateRange(e.target.value)}
+            placeholder="Tarih Aralığı"
+            className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+          />
+          <select
+            value={projStatus}
+            onChange={(e) => {
+              const next = e.target.value as 'active' | 'completed';
+              setProjStatus(next);
+              if (next === 'completed') setProjProgress(100);
+              else if (projProgress === 100) setProjProgress(90);
+            }}
+            className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+          >
+            <option value="active">Devam Eden Aktif İş</option>
+            <option value="completed">Eski İş / Tamamlandı</option>
+          </select>
+          <div className="bg-gray-900 border border-gray-700 rounded-xl p-3 space-y-1.5">
             <div className="flex justify-between text-xs">
-              <span className="font-semibold text-gray-300">
-                Fiziki İlerleme
-              </span>
-              <span className="font-extrabold text-blue-400 tabular-nums">
-                %{projStatus === 'completed' ? 100 : projProgress}
-              </span>
+              <span className="text-gray-300 font-semibold">Fiziki İlerleme</span>
+              <span className="text-blue-400 font-bold">%{projStatus === 'completed' ? 100 : projProgress}</span>
             </div>
             <input
               type="range"
               min={0}
               max={100}
-              step={1}
               disabled={projStatus === 'completed'}
               value={projStatus === 'completed' ? 100 : projProgress}
               onChange={(e) => setProjProgress(Number(e.target.value))}
-              className="w-full accent-blue-500 disabled:opacity-50"
+              className="w-full accent-blue-500"
             />
           </div>
-
-          <div className="flex gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setProjectModalOpen(false)}
-              className="flex-1 py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm font-semibold transition"
-            >
+          <div className="flex gap-2 pt-1">
+            <button type="button" onClick={() => setProjectModalOpen(false)} className="flex-1 py-2.5 rounded-xl bg-gray-700 text-sm font-semibold">
               Vazgeç
             </button>
-            <button
-              type="submit"
-              className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition"
-            >
+            <button type="submit" className="flex-1 py-2.5 rounded-xl bg-blue-600 text-sm font-semibold text-white">
               {editingProjectId ? 'Güncelle' : 'Ekle'}
             </button>
           </div>
         </form>
       </Modal>
 
-      {/* ====================================================================
-          MODAL: PERSONEL EKLE / DÜZENLE
-         ==================================================================== */}
-      <Modal
-        isOpen={workerModalOpen}
-        onClose={() => setWorkerModalOpen(false)}
-        title={editingWorkerId ? 'Personeli Düzenle' : 'Yeni Personel Ekle'}
-      >
-        <form onSubmit={handleSaveWorker} className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-gray-400 mb-1">
-              Ad Soyad
-            </label>
-            <input
-              type="text"
-              value={workerName}
-              onChange={(e) => setWorkerName(e.target.value)}
-              placeholder="Örn: Ahmet Yılmaz"
-              className="w-full bg-gray-950 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
-              autoFocus
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-gray-400 mb-1">
-              Görev / Unvan
-            </label>
-            <input
-              type="text"
-              value={workerRole}
-              onChange={(e) => setWorkerRole(e.target.value)}
-              placeholder="Örn: Demirci Ustası"
-              className="w-full bg-gray-950 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
-            />
-          </div>
-
+      {/* MODAL: Personel Ekle / Düzenle */}
+      <Modal isOpen={workerModalOpen} onClose={() => setWorkerModalOpen(false)} title={editingWorkerId ? 'Personeli Düzenle' : 'Yeni Personel Ekle'}>
+        <form onSubmit={handleSaveWorker} className="space-y-3">
+          <input
+            type="text"
+            value={workerName}
+            onChange={(e) => setWorkerName(e.target.value)}
+            placeholder="Ad Soyad"
+            className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+          />
+          <input
+            type="text"
+            value={workerRole}
+            onChange={(e) => setWorkerRole(e.target.value)}
+            placeholder="Görev / Unvan"
+            className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
+          />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-blue-400 mb-1">
-                Firma
-              </label>
-              <select
-                value={workerCompany}
-                onChange={(e) => setWorkerCompany(e.target.value)}
-                className="w-full bg-gray-950 border border-gray-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
-              >
-                {state.companies.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-amber-400 mb-1">
-                Ekip
-              </label>
-              <select
-                value={workerTeam}
-                onChange={(e) => setWorkerTeam(e.target.value)}
-                className="w-full bg-gray-950 border border-gray-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-amber-500"
-              >
-                {state.teams.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="flex gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setWorkerModalOpen(false)}
-              className="flex-1 py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm font-semibold transition"
+            <select
+              value={workerCompany}
+              onChange={(e) => setWorkerCompany(e.target.value)}
+              className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2.5 text-sm text-white"
             >
+              {state.companies.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+            <select
+              value={workerTeam}
+              onChange={(e) => setWorkerTeam(e.target.value)}
+              className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2.5 text-sm text-white"
+            >
+              {state.teams.map((t) => (
+                <option key={t} value={t}>{t}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex gap-2 pt-1">
+            <button type="button" onClick={() => setWorkerModalOpen(false)} className="flex-1 py-2.5 rounded-xl bg-gray-700 text-sm font-semibold">
               Vazgeç
             </button>
-            <button
-              type="submit"
-              className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition"
-            >
-              {editingWorkerId ? 'Güncelle' : 'Kaydet'}
+            <button type="submit" className="flex-1 py-2.5 rounded-xl bg-blue-600 text-sm font-semibold text-white">
+              Kaydet
             </button>
           </div>
         </form>
       </Modal>
 
-      {/* ====================================================================
-          MODAL: FİRMA & EKİP YÖNETİMİ
-         ==================================================================== */}
+      {/* MODAL: Firma / Ekip Yönetimi */}
       <Modal
         isOpen={categoryModalType !== null}
         onClose={() => setCategoryModalType(null)}
-        title={
-          categoryModalType === 'company' ? 'Firma Yönetimi' : 'Ekip Yönetimi'
-        }
-        subtitle="Ekle, yeniden adlandır veya personeli aktararak sil"
+        title={categoryModalType === 'company' ? 'Firma Yönetimi' : 'Ekip Yönetimi'}
       >
-        <div className="space-y-4">
-          {/* Yeni Ekle */}
+        <div className="space-y-3">
           <form onSubmit={handleAddCategory} className="flex gap-2">
             <input
               type="text"
               value={newCategoryName}
               onChange={(e) => setNewCategoryName(e.target.value)}
-              placeholder={
-                categoryModalType === 'company' ? 'Yeni Firma Adı' : 'Yeni Ekip Adı'
-              }
-              className="flex-1 bg-gray-950 border border-gray-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+              placeholder={categoryModalType === 'company' ? 'Yeni Firma Adı' : 'Yeni Ekip Adı'}
+              className="flex-1 bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-sm text-white"
             />
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition flex-shrink-0"
-            >
+            <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold">
               Ekle
             </button>
           </form>
 
-          {/* Silme & Yeniden Atama Kutusu */}
-          {deletingCategoryName && (
-            <div className="bg-red-950/40 border border-red-500/40 rounded-xl p-3 space-y-2.5">
+          {deletingCat && (
+            <div className="bg-red-900/40 border border-red-500/40 rounded-xl p-3 space-y-2">
               <p className="text-xs text-red-200">
-                <strong>"{deletingCategoryName}"</strong> kaydı silinsin mi? Bu
-                gruba bağlı personeller seçeceğiniz gruba aktarılır:
+                "{deletingCat}" silinsin mi? Personellerin aktarılacağı grup:
               </p>
               <select
-                value={reassignTargetName}
-                onChange={(e) => setReassignTargetName(e.target.value)}
-                className="w-full bg-gray-950 border border-red-500/40 rounded-lg px-2.5 py-2 text-xs text-white"
+                value={reassignTarget}
+                onChange={(e) => setReassignTarget(e.target.value)}
+                className="w-full bg-gray-900 border border-red-500/40 rounded-lg px-2.5 py-2 text-xs text-white"
               >
-                {categoryList
-                  .filter((x) => x !== deletingCategoryName)
-                  .map((x) => (
-                    <option key={x} value={x}>
-                      {x}
-                    </option>
-                  ))}
+                {categoryList.filter((x) => x !== deletingCat).map((x) => (
+                  <option key={x} value={x}>{x}</option>
+                ))}
               </select>
               <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDeletingCategoryName(null)}
-                  className="flex-1 py-1.5 rounded-lg bg-gray-800 text-xs font-semibold text-gray-200"
-                >
+                <button type="button" onClick={() => setDeletingCat(null)} className="flex-1 py-1.5 rounded-lg bg-gray-700 text-xs font-semibold">
                   İptal
                 </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmDeleteCategory}
-                  className="flex-1 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-xs font-semibold text-white"
-                >
+                <button type="button" onClick={handleConfirmDeleteCategory} className="flex-1 py-1.5 rounded-lg bg-red-600 text-xs font-semibold text-white">
                   Aktar & Sil
                 </button>
               </div>
             </div>
           )}
 
-          {/* Mevcut Liste */}
           <div className="space-y-2">
-            {categoryList.map((item) => {
-              const memberCount = state.workers.filter((w) =>
-                categoryModalType === 'company'
-                  ? w.company === item
-                  : w.team === item
-              ).length;
-              const isRenaming = renamingCategoryOld === item;
-
-              return (
-                <div
-                  key={item}
-                  className="bg-gray-950 border border-gray-800 rounded-xl px-3 py-2.5"
-                >
-                  {isRenaming ? (
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={renamingCategoryVal}
-                        onChange={(e) => setRenamingCategoryVal(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleSaveRenameCategory();
-                          }
+            {categoryList.map((item) => (
+              <div key={item} className="bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                {renamingOld === item ? (
+                  <div className="flex items-center gap-2 w-full">
+                    <input
+                      type="text"
+                      value={renamingVal}
+                      onChange={(e) => setRenamingVal(e.target.value)}
+                      className="flex-1 bg-gray-800 border border-blue-500 rounded-lg px-2 py-1 text-xs text-white"
+                    />
+                    <button type="button" onClick={handleSaveRenameCategory} className="px-2 py-1 rounded bg-emerald-600 text-xs font-semibold text-white">
+                      OK
+                    </button>
+                    <button type="button" onClick={() => setRenamingOld(null)} className="px-2 py-1 rounded bg-gray-700 text-xs">
+                      İptal
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <span className="text-xs font-semibold text-white truncate">{item}</span>
+                    <div className="flex gap-1 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenamingOld(item);
+                          setRenamingVal(item);
                         }}
-                        className="flex-1 bg-gray-900 border border-blue-500 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none"
-                        autoFocus
-                      />
-                      <button
-                        type="button"
-                        onClick={handleSaveRenameCategory}
-                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                        className="px-2 py-1 rounded text-[11px] bg-gray-800 text-gray-300"
                       >
-                        Kaydet
+                        Ad
                       </button>
                       <button
                         type="button"
-                        onClick={() => setRenamingCategoryOld(null)}
-                        className="px-2 py-1.5 rounded-lg bg-gray-800 text-gray-300 text-xs font-semibold"
+                        disabled={categoryList.length <= 1}
+                        onClick={() => {
+                          const others = categoryList.filter((x) => x !== item);
+                          setDeletingCat(item);
+                          setReassignTarget(others[0] || '');
+                        }}
+                        className="px-2 py-1 rounded text-[11px] bg-gray-800 text-red-400 disabled:opacity-30"
                       >
-                        İptal
+                        Sil
                       </button>
                     </div>
-                  ) : (
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-white truncate">
-                          {item}
-                        </div>
-                        <div className="text-[10px] text-gray-400">
-                          {memberCount} personel
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 flex-shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRenamingCategoryOld(item);
-                            setRenamingCategoryVal(item);
-                          }}
-                          aria-label={`${item} yeniden adlandır`}
-                          className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition"
-                        >
-                          <Icon.Edit className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRequestDeleteCategory(item)}
-                          disabled={categoryList.length <= 1}
-                          aria-label={`${item} kaydını sil`}
-                          className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-500/10 disabled:opacity-30 transition"
-                        >
-                          <Icon.Trash className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                  </>
+                )}
+              </div>
+            ))}
           </div>
         </div>
       </Modal>
 
-      {/* ====================================================================
-          MODAL: VERİ YÖNETİMİ (JSON YEDEKLEME & GERİ YÜKLEME)
-         ==================================================================== */}
-      <Modal
-        isOpen={backupModalOpen}
-        onClose={() => setBackupModalOpen(false)}
-        title="Veri Yedekleme & Yönetim"
-        subtitle="Tüm kayıtlar cihaz tarayıcısında tutulur; düzenli yedek alın"
-      >
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-2.5 text-center">
-            <div className="bg-gray-950 border border-gray-800 rounded-xl p-3">
-              <div className="text-lg font-extrabold text-white tabular-nums">
-                {state.projects.length}
-              </div>
-              <div className="text-[11px] text-gray-400">Proje</div>
+      {/* MODAL: JSON Yedek */}
+      <Modal isOpen={backupModalOpen} onClose={() => setBackupModalOpen(false)} title="Veri Yedekleme">
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2 text-center text-xs">
+            <div className="bg-gray-900 border border-gray-700 rounded-xl p-2.5">
+              <div className="text-base font-bold text-white">{state.projects.length}</div>
+              <div className="text-gray-400">Proje</div>
             </div>
-            <div className="bg-gray-950 border border-gray-800 rounded-xl p-3">
-              <div className="text-lg font-extrabold text-white tabular-nums">
-                {state.workers.length}
-              </div>
-              <div className="text-[11px] text-gray-400">Personel</div>
-            </div>
-            <div className="bg-gray-950 border border-gray-800 rounded-xl p-3">
-              <div className="text-lg font-extrabold text-white tabular-nums">
-                {Object.keys(state.reports).length}
-              </div>
-              <div className="text-[11px] text-gray-400">Günlük Rapor</div>
-            </div>
-            <div className="bg-gray-950 border border-gray-800 rounded-xl p-3">
-              <div className="text-lg font-extrabold text-white tabular-nums">
-                {Object.keys(state.attendance).length}
-              </div>
-              <div className="text-[11px] text-gray-400">Puantaj Günü</div>
+            <div className="bg-gray-900 border border-gray-700 rounded-xl p-2.5">
+              <div className="text-base font-bold text-white">{state.workers.length}</div>
+              <div className="text-gray-400">Personel</div>
             </div>
           </div>
-
-          <div className="space-y-2.5">
-            <button
-              type="button"
-              onClick={handleExportJSON}
-              className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition"
-            >
-              <Icon.Download className="w-4 h-4" />
-              JSON Yedek İndir
-            </button>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={handleImportJSON}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-100 border border-gray-700 text-sm font-semibold transition"
-            >
-              <Icon.Upload className="w-4 h-4" />
-              JSON Yedekten Geri Yükle
-            </button>
-          </div>
-
-          <div className="pt-3 border-t border-gray-800">
-            <button
-              type="button"
-              onClick={() => {
-                setBackupModalOpen(false);
-                setConfirmDialog({ type: 'reset-all' });
-              }}
-              className="w-full py-2.5 rounded-xl bg-red-950/50 hover:bg-red-900/60 text-red-300 border border-red-900/70 text-xs font-semibold transition"
-            >
-              Tüm Verileri Varsayılanlara Sıfırla
-            </button>
-          </div>
+          <button type="button" onClick={handleExportJSON} className="w-full py-2.5 rounded-xl bg-blue-600 text-sm font-semibold text-white">
+            JSON Yedek İndir
+          </button>
+          <input ref={fileInputRef} type="file" accept=".json,application/json" onChange={handleImportJSON} className="hidden" />
+          <button type="button" onClick={() => fileInputRef.current?.click()} className="w-full py-2.5 rounded-xl bg-gray-700 text-sm font-semibold text-white">
+            JSON Yedek Yükle
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setBackupModalOpen(false);
+              setConfirmDialog({ type: 'reset-all' });
+            }}
+            className="w-full py-2 rounded-xl bg-red-900/40 border border-red-700/60 text-xs font-semibold text-red-200"
+          >
+            Tüm Verileri Sıfırla
+          </button>
         </div>
       </Modal>
 
-      {/* ====================================================================
-          MODAL: ONAY PENCERESİ (PROJE / PERSONEL SİLME & SIFIRLAMA)
-         ==================================================================== */}
+      {/* MODAL: Onay */}
       <Modal
         isOpen={confirmDialog !== null}
         onClose={() => setConfirmDialog(null)}
         maxWidthClass="max-w-sm"
-        accentBorderClass="border-red-500/40"
+        borderClass="border-red-500/40"
         title={
           confirmDialog?.type === 'delete-project'
             ? 'Projeyi Sil'
@@ -3759,63 +2500,32 @@ function PmtpSahaApp() {
         }
       >
         <div className="space-y-4">
-          <p className="text-sm text-gray-200 leading-relaxed">
-            {confirmDialog?.type === 'delete-project' && (
-              <>
-                <strong>"{confirmDialog.project.name}"</strong> projesini ve
-                bağlı rapor/puantaj kayıtlarını silmek istediğinize emin
-                misiniz? İşlemden hemen sonra <em>Geri Al</em> ile
-                döndürebilirsiniz.
-              </>
-            )}
-            {confirmDialog?.type === 'delete-worker' && (
-              <>
-                <strong>"{confirmDialog.worker.name}"</strong> personelini
-                listeden çıkarmak istediğinize emin misiniz? İşlemden hemen sonra{' '}
-                <em>Geri Al</em> ile puantaj geçmişiyle birlikte
-                döndürebilirsiniz.
-              </>
-            )}
-            {confirmDialog?.type === 'reset-all' && (
-              <>
-                Tüm projeler, raporlar, personeller, firmalar, ekipler ve
-                puantaj kayıtları silinerek <strong>varsayılan örneklere</strong>{' '}
-                dönülecektir. Devam etmek istiyor musunuz?
-              </>
-            )}
+          <p className="text-sm text-gray-200">
+            {confirmDialog?.type === 'delete-project' && `"${confirmDialog.project.name}" projesini silmek istediğinize emin misiniz?`}
+            {confirmDialog?.type === 'delete-worker' && `"${confirmDialog.worker.name}" personelini çıkarmak istediğinize emin misiniz?`}
+            {confirmDialog?.type === 'reset-all' && 'Tüm kayıtlar silinerek varsayılan örneklere dönülecektir. Emin misiniz?'}
           </p>
-
           <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setConfirmDialog(null)}
-              className="flex-1 py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm font-semibold transition"
-            >
+            <button type="button" onClick={() => setConfirmDialog(null)} className="flex-1 py-2.5 rounded-xl bg-gray-700 text-sm font-semibold">
               İptal
             </button>
-            <button
-              type="button"
-              onClick={handleConfirmDialogAccept}
-              className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold transition"
-            >
-              {confirmDialog?.type === 'reset-all'
-                ? 'Evet, Sıfırla'
-                : 'Evet, Sil'}
+            <button type="button" onClick={handleConfirmAccept} className="flex-1 py-2.5 rounded-xl bg-red-600 text-sm font-semibold text-white">
+              Evet
             </button>
           </div>
         </div>
       </Modal>
 
-      {/* Bildirim Çubuğu (Toast + Geri Al) */}
+      {/* Bildirim Çubuğu */}
       {toast && (
         <div className="fixed top-16 inset-x-0 z-50 flex justify-center px-4 pointer-events-none">
-          <div className="pointer-events-auto flex items-center gap-3 bg-gray-900 border border-gray-700 text-white text-xs font-semibold px-4 py-3 rounded-2xl shadow-2xl max-w-md w-full justify-between">
-            <span className="leading-snug">{toast.message}</span>
+          <div className="pointer-events-auto flex items-center gap-3 bg-gray-800 border border-gray-600 text-white text-xs font-semibold px-4 py-3 rounded-2xl shadow-2xl max-w-md w-full justify-between">
+            <span>{toast.message}</span>
             {toast.canUndo && lastDeleted && (
               <button
                 type="button"
-                onClick={handleUndoDelete}
-                className="text-blue-400 hover:text-blue-300 font-bold uppercase px-2.5 py-1 rounded-lg bg-blue-500/15 border border-blue-500/25 flex-shrink-0 transition"
+                onClick={handleUndo}
+                className="text-blue-400 font-bold uppercase px-2 py-1 rounded bg-blue-500/15"
               >
                 Geri Al
               </button>
