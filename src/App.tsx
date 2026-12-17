@@ -3834,6 +3834,3 @@ export function App() {
     </AppErrorBoundary>
   );
 }
-
-export default App;
-```
