@@ -2,7 +2,14 @@ react
 import React, { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /* ============================================================================
- * 1. HATA SINIRI (ERROR BOUNDARY) VE MOBİL HATA GÖSTERİCİ
+ * 1. DEPOLAMA ANAHTARLARI (Hata sınırından önce tanımlanır)
+ * ============================================================================ */
+
+const STORAGE_KEY = 'pmpp_ukurtcu_v5';
+const LEGACY_STORAGE_KEY = 'pmpp_ukurtcu_v4';
+
+/* ============================================================================
+ * 2. HATA SINIRI (ERROR BOUNDARY) VE MOBİL HATA GÖSTERİCİ
  * ============================================================================ */
 
 interface ErrorBoundaryState {
@@ -55,9 +62,11 @@ class AppErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBou
     this.setState({ hasError: false, errorMessage: '', runtimeError: null });
   };
 
+  // Bozuk eski (v4) kaydın tekrar yüklenip döngüye girmemesi için her iki anahtar da silinir
   handleClearAndReset = (): void => {
     try {
       localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
     } catch {
       // Depolama erişim hatası yoksayılır
     }
@@ -118,7 +127,7 @@ class AppErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBou
 }
 
 /* ============================================================================
- * 2. VERİ TİPLERİ
+ * 3. VERİ TİPLERİ
  * ============================================================================ */
 
 type TabType = 'portfolio' | 'report' | 'timesheet';
@@ -194,11 +203,8 @@ type ConfirmDialogState =
   | null;
 
 /* ============================================================================
- * 3. SABİTLER VE VARSAYILAN VERİLER
+ * 4. SABİTLER VE VARSAYILAN VERİLER
  * ============================================================================ */
-
-const STORAGE_KEY = 'pmpp_ukurtcu_v5';
-const LEGACY_STORAGE_KEY = 'pmpp_ukurtcu_v4';
 
 const EMPTY_REPORT: DailyReport = {
   weather: '⛅ Parçalı Bulutlu',
@@ -314,11 +320,20 @@ const DEFAULT_STATE: AppState = {
 };
 
 /* ============================================================================
- * 4. YARDIMCI FONKSİYONLAR
+ * 5. YARDIMCI FONKSİYONLAR
  * ============================================================================ */
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Dışarıdan yüklenen JSON dosyasının gerçekten bir PMPP Saha yedeği olduğunu doğrular.
+ * İlgisiz JSON dosyalarının mevcut kullanıcı verisini ezmesini önler.
+ */
+function isValidBackupObject(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  return Array.isArray(value.projects) && Array.isArray(value.workers);
 }
 
 function validateAndNormalizeState(raw: unknown): AppState | null {
@@ -400,6 +415,7 @@ function validateAndNormalizeState(raw: unknown): AppState | null {
   if (isPlainObject(raw.attendance)) {
     for (const [key, dayObj] of Object.entries(raw.attendance)) {
       if (!isPlainObject(dayObj)) continue;
+      // Eski v4 sürümlerindeki sadece tarih içeren anahtarları aktif projeye taşı
       const targetKey = isoDateOnlyRegex.test(key) ? makeProjectDateKey(activeProjectId, key) : key;
       const normalizedDay: Record<string, AttendanceRecord> = attendance[targetKey] ? { ...attendance[targetKey] } : {};
       for (const [workerId, rec] of Object.entries(dayObj)) {
@@ -410,9 +426,13 @@ function validateAndNormalizeState(raw: unknown): AppState | null {
           typeof rec.overtime === 'number' && Number.isFinite(rec.overtime)
             ? Math.max(0, Math.min(16, rec.overtime))
             : 0;
-        normalizedDay[workerId] = { status, overtime: ot };
+        if (status !== null || ot > 0) {
+          normalizedDay[workerId] = { status, overtime: ot };
+        }
       }
-      attendance[targetKey] = normalizedDay;
+      if (Object.keys(normalizedDay).length > 0) {
+        attendance[targetKey] = normalizedDay;
+      }
     }
   }
 
@@ -452,13 +472,26 @@ function loadInitialState(): AppState {
   return DEFAULT_STATE;
 }
 
+/**
+ * Sıcaklık değerini temizler; Unicode eksi işaretini (−) ASCII '-' karakterine çevirir.
+ */
 function sanitizeTemperatureInput(raw: string): string {
-  let cleaned = raw.replace(/,/g, '.').replace(/[^0-9.-]/g, '');
+  let cleaned = raw.replace(/\u2212/g, '-').replace(/,/g, '.').replace(/[^0-9.-]/g, '');
   const startsWithMinus = cleaned.startsWith('-');
   cleaned = cleaned.replace(/-/g, '');
   const parts = cleaned.split('.');
   if (parts.length > 2) cleaned = `${parts[0]}.${parts.slice(1).join('')}`;
   return (startsWithMinus ? '-' : '') + cleaned;
+}
+
+/**
+ * Yalnızca '-' veya '.' gibi tamamlanmamış sıcaklık değerlerinin raporda '°C' ile çıkmasını engeller.
+ */
+function parseFiniteTempText(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = parseFloat(trimmed);
+  return Number.isFinite(num) ? trimmed : null;
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -495,7 +528,8 @@ function downloadTextFile(filename: string, content: string, mimeType: string): 
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // Mobil Safari'nin indirmeyi tamamlaması için yeterli süre bırak
+  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
 function csvEscape(value: string | number): string {
@@ -511,7 +545,7 @@ function getAttendanceLabel(status: AttendanceStatus): string {
 }
 
 /* ============================================================================
- * 5. ORTAK MODAL BİLEŞENİ
+ * 6. ORTAK MODAL BİLEŞENİ
  * ============================================================================ */
 
 interface ModalProps {
@@ -559,7 +593,7 @@ const Modal: React.FC<ModalProps> = ({
       aria-modal="true"
       aria-label={title}
     >
-      <div className={`w-full ${maxWidthClass} bg-gray-800 border ${borderClass} rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden`}>
+      <div className={`w-full ${maxWidthClass} bg-gray-800 border ${borderClass} rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden pb-safe`}>
         <div className="flex items-start justify-between gap-2 px-5 pt-4 pb-3 border-b border-gray-700">
           <div>
             <h3 className="text-base font-bold text-white">{title}</h3>
@@ -581,7 +615,7 @@ const Modal: React.FC<ModalProps> = ({
 };
 
 /* ============================================================================
- * 6. SAĞA / SOLA KAYDIRILABİLİR PROJE KARTI (POINTER EVENTS)
+ * 7. SAĞA / SOLA KAYDIRILABİLİR PROJE KARTI (POINTER EVENTS)
  * ============================================================================ */
 
 interface SwipeableProjectCardProps {
@@ -630,8 +664,11 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
   }, [isOpen, isDragging]);
 
   const finishDrag = useCallback(
-    (target: HTMLElement | null, pointerId: number | null, cancelled: boolean) => {
-      if (target && pointerId !== null) {
+    (target: HTMLElement | null, pointerId: number, cancelled: boolean) => {
+      // Kart üzerindeki butonlara basıldığında bubble olan pointerup/cancel olayını yoksay
+      if (pointerIdRef.current === null || pointerIdRef.current !== pointerId) return;
+
+      if (target) {
         try {
           if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
         } catch {
@@ -748,13 +785,18 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
 
   const trashSvg = (
     <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth={2.2} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+      />
     </svg>
   );
 
   return (
     <div className="relative overflow-hidden rounded-2xl select-none bg-gray-900">
       <div
+        aria-hidden={!isOpen}
         className={
           'absolute inset-0 flex items-center justify-between px-4 rounded-2xl transition-colors ' +
           (willDelete ? 'bg-red-500' : 'bg-red-700')
@@ -762,9 +804,16 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
       >
         <button
           type="button"
-          onClick={() => onRequestDelete(project)}
+          tabIndex={isOpen ? 0 : -1}
+          onClick={() => {
+            onOpenChange(null);
+            onRequestDelete(project);
+          }}
           aria-label={`${project.name} projesini sil`}
-          className={'flex flex-col items-center justify-center text-white p-2 transition-transform ' + (offsetX > 0 && willDelete ? 'scale-110' : '')}
+          className={
+            'flex flex-col items-center justify-center text-white p-2 transition-transform ' +
+            (offsetX > 0 && willDelete ? 'scale-110' : '')
+          }
         >
           {trashSvg}
           <span className="text-[10px] font-bold mt-0.5 uppercase">
@@ -774,9 +823,16 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
 
         <button
           type="button"
-          onClick={() => onRequestDelete(project)}
+          tabIndex={isOpen ? 0 : -1}
+          onClick={() => {
+            onOpenChange(null);
+            onRequestDelete(project);
+          }}
           aria-label={`${project.name} projesini sil`}
-          className={'flex flex-col items-center justify-center text-white p-2 transition-transform ' + (offsetX < 0 && willDelete ? 'scale-110' : '')}
+          className={
+            'flex flex-col items-center justify-center text-white p-2 transition-transform ' +
+            (offsetX < 0 && willDelete ? 'scale-110' : '')
+          }
         >
           {trashSvg}
           <span className="text-[10px] font-bold mt-0.5 uppercase">
@@ -885,10 +941,10 @@ const SwipeableProjectCard: React.FC<SwipeableProjectCardProps> = ({
 };
 
 /* ============================================================================
- * 7. ANA UYGULAMA BİLEŞENİ
+ * 8. ANA UYGULAMA BİLEŞENİ
  * ============================================================================ */
 
-function PmtpSahaApp() {
+function PmppSahaApp() {
   const [state, setState] = useState<AppState>(() => loadInitialState());
 
   const [reportDate, setReportDate] = useState<string>(getTodayISO);
@@ -1003,6 +1059,15 @@ function PmtpSahaApp() {
   const monthlySummary = useMemo(() => {
     const prefix = `${state.activeProjectId || 'default'}_${tsMonth}-`;
     const keys = Object.keys(state.attendance).filter((k) => k.startsWith(prefix));
+    let recordedDayCount = 0;
+    for (const k of keys) {
+      const dayObj = state.attendance[k];
+      if (!dayObj) continue;
+      if (Object.values(dayObj).some((rec) => rec && (rec.status !== null || rec.overtime > 0))) {
+        recordedDayCount += 1;
+      }
+    }
+
     const rows = filteredWorkers.map((worker) => {
       let fullDays = 0;
       let halfDays = 0;
@@ -1025,6 +1090,7 @@ function PmtpSahaApp() {
       }
       return { worker, fullDays, halfDays, absentDays, totalManDays, totalOvertime };
     });
+
     const totals = rows.reduce(
       (acc, r) => ({
         manDays: acc.manDays + r.totalManDays,
@@ -1035,8 +1101,17 @@ function PmtpSahaApp() {
       }),
       { manDays: 0, overtime: 0, fullDays: 0, halfDays: 0, absentDays: 0 }
     );
-    return { recordedDayCount: keys.length, rows, totals };
+    return { recordedDayCount, rows, totals };
   }, [state.activeProjectId, state.attendance, tsMonth, filteredWorkers]);
+
+  const handleTsDateChange = (nextDate: string) => {
+    if (!nextDate) return;
+    setTsDate(nextDate);
+    const nextMonth = nextDate.slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(nextMonth)) {
+      setTsMonth(nextMonth);
+    }
+  };
 
   /* --- Proje İşlemleri --- */
 
@@ -1121,52 +1196,65 @@ function PmtpSahaApp() {
             : p.dateRange;
           return { ...p, status: 'completed', progress: 100, dateRange };
         }
-        const dateRange = p.dateRange.endsWith('- Tamamlandı')
-          ? p.dateRange.replace('- Tamamlandı', '- Devam Ediyor')
-          : p.dateRange === 'Tamamlandı'
-            ? `${nowLabel} - Devam Ediyor`
-            : p.dateRange;
+        let dateRange = p.dateRange;
+        if (dateRange.startsWith('Tamamlandı')) {
+          dateRange = `${nowLabel} - Devam Ediyor`;
+        } else if (dateRange.includes(' - ')) {
+          const startPart = dateRange.split(' - ')[0].trim();
+          dateRange = `${startPart || nowLabel} - Devam Ediyor`;
+        } else {
+          dateRange = `${nowLabel} - Devam Ediyor`;
+        }
         return { ...p, status: 'active', progress: p.progress === 100 ? 90 : p.progress, dateRange };
       }),
     }));
     showToast('Proje durumu güncellendi');
   };
 
+  // StrictMode uyumluluğu: setLastDeleted, setState updater dışına taşındı
   const executeDeleteProject = (project: Project) => {
+    const idx = state.projects.findIndex((p) => p.id === project.id);
+    if (idx === -1) return;
+
+    const prefix = `${project.id}_`;
+    const removedReports: Record<string, DailyReport> = {};
+    for (const [k, v] of Object.entries(state.reports)) {
+      if (k.startsWith(prefix)) removedReports[k] = v;
+    }
+    const removedAtt: Record<string, Record<string, AttendanceRecord>> = {};
+    for (const [k, v] of Object.entries(state.attendance)) {
+      if (k.startsWith(prefix)) removedAtt[k] = v;
+    }
+    const wasActive = state.activeProjectId === project.id;
+
+    setLastDeleted({
+      type: 'project',
+      project,
+      index: idx,
+      reports: removedReports,
+      attendance: removedAtt,
+      wasActive,
+    });
+
     setState((prev) => {
-      const idx = prev.projects.findIndex((p) => p.id === project.id);
-      if (idx === -1) return prev;
-      const prefix = `${project.id}_`;
-      const removedReports: Record<string, DailyReport> = {};
       const keptReports: Record<string, DailyReport> = {};
       for (const [k, v] of Object.entries(prev.reports)) {
-        if (k.startsWith(prefix)) removedReports[k] = v;
-        else keptReports[k] = v;
+        if (!k.startsWith(prefix)) keptReports[k] = v;
       }
-      const removedAtt: Record<string, Record<string, AttendanceRecord>> = {};
       const keptAtt: Record<string, Record<string, AttendanceRecord>> = {};
       for (const [k, v] of Object.entries(prev.attendance)) {
-        if (k.startsWith(prefix)) removedAtt[k] = v;
-        else keptAtt[k] = v;
+        if (!k.startsWith(prefix)) keptAtt[k] = v;
       }
       const remaining = prev.projects.filter((p) => p.id !== project.id);
-      const wasActive = prev.activeProjectId === project.id;
-      setLastDeleted({
-        type: 'project',
-        project,
-        index: idx,
-        reports: removedReports,
-        attendance: removedAtt,
-        wasActive,
-      });
       return {
         ...prev,
         projects: remaining,
         reports: keptReports,
         attendance: keptAtt,
-        activeProjectId: wasActive ? remaining[0]?.id || null : prev.activeProjectId,
+        activeProjectId: prev.activeProjectId === project.id ? remaining[0]?.id || null : prev.activeProjectId,
       };
     });
+
     setOpenSwipeId(null);
     showToast(`"${project.name}" silindi`, true);
   };
@@ -1228,9 +1316,11 @@ function PmtpSahaApp() {
       if (rec) repOT += rec.overtime;
     }
 
+    const dayTempText = parseFiniteTempText(currentReport.tempDay);
+    const nightTempText = parseFiniteTempText(currentReport.tempNight);
     const temps = [
-      currentReport.tempDay.trim() ? `Gündüz: ${currentReport.tempDay.trim()}°C` : null,
-      currentReport.tempNight.trim() ? `Gece: ${currentReport.tempNight.trim()}°C` : null,
+      dayTempText !== null ? `Gündüz: ${dayTempText}°C` : null,
+      nightTempText !== null ? `Gece: ${nightTempText}°C` : null,
     ]
       .filter(Boolean)
       .join(' / ');
@@ -1276,10 +1366,21 @@ function PmtpSahaApp() {
       const prevDay = prev.attendance[attendanceKey] || {};
       const prevRec = prevDay[workerId] || { status: null, overtime: 0 };
       const nextStatus: AttendanceStatus = prevRec.status === status ? null : status;
-      return {
-        ...prev,
-        attendance: { ...prev.attendance, [attendanceKey]: { ...prevDay, [workerId]: { ...prevRec, status: nextStatus } } },
-      };
+      const nextDay = { ...prevDay };
+
+      if (nextStatus === null && prevRec.overtime === 0) {
+        delete nextDay[workerId];
+      } else {
+        nextDay[workerId] = { ...prevRec, status: nextStatus };
+      }
+
+      const nextAttendance = { ...prev.attendance };
+      if (Object.keys(nextDay).length === 0) {
+        delete nextAttendance[attendanceKey];
+      } else {
+        nextAttendance[attendanceKey] = nextDay;
+      }
+      return { ...prev, attendance: nextAttendance };
     });
   };
 
@@ -1288,15 +1389,29 @@ function PmtpSahaApp() {
       const prevDay = prev.attendance[attendanceKey] || {};
       const prevRec = prevDay[workerId] || { status: null, overtime: 0 };
       const overtime = Math.max(0, Math.min(16, prevRec.overtime + delta));
-      return {
-        ...prev,
-        attendance: { ...prev.attendance, [attendanceKey]: { ...prevDay, [workerId]: { ...prevRec, overtime } } },
-      };
+      const nextDay = { ...prevDay };
+
+      if (overtime === 0 && prevRec.status === null) {
+        delete nextDay[workerId];
+      } else {
+        nextDay[workerId] = { ...prevRec, overtime };
+      }
+
+      const nextAttendance = { ...prev.attendance };
+      if (Object.keys(nextDay).length === 0) {
+        delete nextAttendance[attendanceKey];
+      } else {
+        nextAttendance[attendanceKey] = nextDay;
+      }
+      return { ...prev, attendance: nextAttendance };
     });
   };
 
   const handleMarkAllPresent = () => {
-    if (filteredWorkers.length === 0) return;
+    if (filteredWorkers.length === 0) {
+      showToast('İşaretlenecek personel yok');
+      return;
+    }
     const ids = filteredWorkers.map((w) => w.id);
     setState((prev) => {
       const nextDay = { ...(prev.attendance[attendanceKey] || {}) };
@@ -1309,14 +1424,28 @@ function PmtpSahaApp() {
   };
 
   const handleClearFilteredDay = () => {
+    if (filteredWorkers.length === 0) {
+      showToast('Temizlenecek personel yok');
+      return;
+    }
     const idSet = new Set(filteredWorkers.map((w) => w.id));
+    if (!Object.keys(dayAttendance).some((id) => idSet.has(id))) {
+      showToast('Temizlenecek kayıt yok');
+      return;
+    }
     setState((prev) => {
       const prevDay = prev.attendance[attendanceKey] || {};
       const nextDay: Record<string, AttendanceRecord> = {};
       for (const [id, rec] of Object.entries(prevDay)) {
         if (!idSet.has(id)) nextDay[id] = rec;
       }
-      return { ...prev, attendance: { ...prev.attendance, [attendanceKey]: nextDay } };
+      const nextAttendance = { ...prev.attendance };
+      if (Object.keys(nextDay).length === 0) {
+        delete nextAttendance[attendanceKey];
+      } else {
+        nextAttendance[attendanceKey] = nextDay;
+      }
+      return { ...prev, attendance: nextAttendance };
     });
     showToast('Günlük işaretler temizlendi');
   };
@@ -1338,7 +1467,8 @@ function PmtpSahaApp() {
         `📊 Toplam: ${monthlySummary.totals.manDays.toFixed(1)} AG | ${monthlySummary.totals.overtime}s mesai (${monthlySummary.recordedDayCount} gün)`,
         '',
         ...monthlySummary.rows.map(
-          (r, i) => `${i + 1}. ${r.worker.name} — ${r.totalManDays.toFixed(1)} AG (T:${r.fullDays}/Y:${r.halfDays}/Yok:${r.absentDays}) | ${r.totalOvertime}s`
+          (r, i) =>
+            `${i + 1}. ${r.worker.name} — ${r.totalManDays.toFixed(1)} AG (T:${r.fullDays}/Y:${r.halfDays}/Yok:${r.absentDays}) | ${r.totalOvertime}s`
         ),
       ].join('\n');
     }
@@ -1363,20 +1493,50 @@ function PmtpSahaApp() {
     if (tsViewMode === 'monthly') {
       const header = ['Dönem', 'Proje', 'Ad Soyad', 'Görev', 'Firma', 'Ekip', 'Tam', 'Yarım', 'Yok', 'Toplam AG', 'Mesai'];
       const rows = monthlySummary.rows.map((r) =>
-        [tsMonth, activeProject?.name || '-', r.worker.name, r.worker.role, r.worker.company, r.worker.team, r.fullDays, r.halfDays, r.absentDays, r.totalManDays.toFixed(1).replace('.', ','), r.totalOvertime]
+        [
+          tsMonth,
+          activeProject?.name || '-',
+          r.worker.name,
+          r.worker.role,
+          r.worker.company,
+          r.worker.team,
+          r.fullDays,
+          r.halfDays,
+          r.absentDays,
+          r.totalManDays.toFixed(1).replace('.', ','),
+          r.totalOvertime,
+        ]
           .map(csvEscape)
           .join(';')
       );
-      downloadTextFile(`aylik-puantaj-${safeProject}-${tsMonth}.csv`, `\uFEFF${header.join(';')}\n${rows.join('\n')}`, 'text/csv;charset=utf-8;');
+      downloadTextFile(
+        `aylik-puantaj-${safeProject}-${tsMonth}.csv`,
+        `\uFEFF${header.join(';')}\n${rows.join('\n')}`,
+        'text/csv;charset=utf-8;'
+      );
     } else {
       const header = ['Tarih', 'Proje', 'Ad Soyad', 'Görev', 'Firma', 'Ekip', 'Durum', 'Yevmiye', 'Mesai'];
       const rows = filteredWorkers.map((w) => {
         const rec = dayAttendance[w.id] || { status: null, overtime: 0 };
-        return [formatDateTR(tsDate), activeProject?.name || '-', w.name, w.role, w.company, w.team, getAttendanceLabel(rec.status), rec.status === null ? '' : String(rec.status).replace('.', ','), rec.overtime]
+        return [
+          formatDateTR(tsDate),
+          activeProject?.name || '-',
+          w.name,
+          w.role,
+          w.company,
+          w.team,
+          getAttendanceLabel(rec.status),
+          rec.status === null ? '' : String(rec.status).replace('.', ','),
+          rec.overtime,
+        ]
           .map(csvEscape)
           .join(';');
       });
-      downloadTextFile(`puantaj-${safeProject}-${tsDate}.csv`, `\uFEFF${header.join(';')}\n${rows.join('\n')}`, 'text/csv;charset=utf-8;');
+      downloadTextFile(
+        `puantaj-${safeProject}-${tsDate}.csv`,
+        `\uFEFF${header.join(';')}\n${rows.join('\n')}`,
+        'text/csv;charset=utf-8;'
+      );
     }
     showToast('Excel (CSV) dosyası indirildi');
   };
@@ -1438,58 +1598,88 @@ function PmtpSahaApp() {
     setEditingWorkerId(null);
   };
 
+  // StrictMode uyumluluğu: setLastDeleted, setState updater dışına taşındı; boş gün anahtarı temizlenir
   const executeDeleteWorker = (worker: Worker) => {
+    const idx = state.workers.findIndex((w) => w.id === worker.id);
+    if (idx === -1) return;
+
+    const entries: Record<string, AttendanceRecord> = {};
+    for (const [k, dayObj] of Object.entries(state.attendance)) {
+      if (dayObj[worker.id]) entries[k] = dayObj[worker.id];
+    }
+
+    setLastDeleted({ type: 'worker', worker, index: idx, attendanceEntries: entries });
+
     setState((prev) => {
-      const idx = prev.workers.findIndex((w) => w.id === worker.id);
-      if (idx === -1) return prev;
-      const entries: Record<string, AttendanceRecord> = {};
       const nextAttendance: Record<string, Record<string, AttendanceRecord>> = {};
       for (const [k, dayObj] of Object.entries(prev.attendance)) {
         if (dayObj[worker.id]) {
-          entries[k] = dayObj[worker.id];
           const copyDay = { ...dayObj };
           delete copyDay[worker.id];
-          nextAttendance[k] = copyDay;
+          if (Object.keys(copyDay).length > 0) {
+            nextAttendance[k] = copyDay;
+          }
         } else {
           nextAttendance[k] = dayObj;
         }
       }
-      setLastDeleted({ type: 'worker', worker, index: idx, attendanceEntries: entries });
-      return { ...prev, workers: prev.workers.filter((w) => w.id !== worker.id), attendance: nextAttendance };
+      return {
+        ...prev,
+        workers: prev.workers.filter((w) => w.id !== worker.id),
+        attendance: nextAttendance,
+      };
     });
+
     showToast(`"${worker.name}" çıkarıldı`, true);
   };
 
   /* --- Geri Al & Onay --- */
 
   const handleUndo = () => {
-    if (!lastDeleted) return;
-    if (lastDeleted.type === 'project') {
+    const snap = lastDeleted;
+    if (!snap) return;
+    setLastDeleted(null);
+
+    if (snap.type === 'project') {
+      const projectSnap = snap;
       setState((prev) => {
+        if (prev.projects.some((p) => p.id === projectSnap.project.id)) return prev;
         const nextProjects = [...prev.projects];
-        nextProjects.splice(Math.min(lastDeleted.index, nextProjects.length), 0, lastDeleted.project);
+        nextProjects.splice(Math.min(projectSnap.index, nextProjects.length), 0, projectSnap.project);
         return {
           ...prev,
           projects: nextProjects,
-          reports: { ...prev.reports, ...lastDeleted.reports },
-          attendance: { ...prev.attendance, ...lastDeleted.attendance },
-          activeProjectId: lastDeleted.wasActive ? lastDeleted.project.id : prev.activeProjectId || lastDeleted.project.id,
+          reports: { ...prev.reports, ...projectSnap.reports },
+          attendance: { ...prev.attendance, ...projectSnap.attendance },
+          activeProjectId: projectSnap.wasActive
+            ? projectSnap.project.id
+            : prev.activeProjectId || projectSnap.project.id,
         };
       });
       showToast('Proje geri yüklendi');
     } else {
+      const workerSnap = snap;
       setState((prev) => {
+        if (prev.workers.some((w) => w.id === workerSnap.worker.id)) return prev;
+        const restoredWorker: Worker = {
+          ...workerSnap.worker,
+          company: prev.companies.includes(workerSnap.worker.company)
+            ? workerSnap.worker.company
+            : prev.companies[0] || workerSnap.worker.company,
+          team: prev.teams.includes(workerSnap.worker.team)
+            ? workerSnap.worker.team
+            : prev.teams[0] || workerSnap.worker.team,
+        };
         const nextWorkers = [...prev.workers];
-        nextWorkers.splice(Math.min(lastDeleted.index, nextWorkers.length), 0, lastDeleted.worker);
+        nextWorkers.splice(Math.min(workerSnap.index, nextWorkers.length), 0, restoredWorker);
         const nextAtt = { ...prev.attendance };
-        for (const [k, rec] of Object.entries(lastDeleted.attendanceEntries)) {
-          nextAtt[k] = { ...(nextAtt[k] || {}), [lastDeleted.worker.id]: rec };
+        for (const [k, rec] of Object.entries(workerSnap.attendanceEntries)) {
+          nextAtt[k] = { ...(nextAtt[k] || {}), [workerSnap.worker.id]: rec };
         }
         return { ...prev, workers: nextWorkers, attendance: nextAtt };
       });
       showToast('Personel geri yüklendi');
     }
-    setLastDeleted(null);
   };
 
   const handleConfirmAccept = () => {
@@ -1539,10 +1729,19 @@ function PmtpSahaApp() {
     showToast('Eklendi');
   };
 
-  const handleSaveRenameCategory = () => {
+  const handleSaveRenameCategory = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!categoryModalType || !renamingOld) return;
     const val = renamingVal.trim();
-    if (!val) return;
+    if (!val) {
+      showToast('İsim boş bırakılamaz');
+      return;
+    }
+    if (val === renamingOld) {
+      setRenamingOld(null);
+      setRenamingVal('');
+      return;
+    }
     if (categoryList.some((x) => normalizeTR(x) !== normalizeTR(renamingOld) && normalizeTR(x) === normalizeTR(val))) {
       showToast('Bu isim zaten mevcut');
       return;
@@ -1569,18 +1768,27 @@ function PmtpSahaApp() {
 
   const handleConfirmDeleteCategory = () => {
     if (!categoryModalType || !deletingCat) return;
+    const fallbackTarget = categoryList.find((x) => x !== deletingCat);
+    const target =
+      reassignTarget && reassignTarget !== deletingCat && categoryList.includes(reassignTarget)
+        ? reassignTarget
+        : fallbackTarget;
+    if (!target) {
+      showToast('En az bir kayıt kalmalıdır');
+      return;
+    }
     if (categoryModalType === 'company') {
       setState((prev) => ({
         ...prev,
         companies: prev.companies.filter((c) => c !== deletingCat),
-        workers: prev.workers.map((w) => (w.company === deletingCat ? { ...w, company: reassignTarget } : w)),
+        workers: prev.workers.map((w) => (w.company === deletingCat ? { ...w, company: target } : w)),
       }));
       if (selectedCompanyFilter === deletingCat) setSelectedCompanyFilter('ALL');
     } else {
       setState((prev) => ({
         ...prev,
         teams: prev.teams.filter((t) => t !== deletingCat),
-        workers: prev.workers.map((w) => (w.team === deletingCat ? { ...w, team: reassignTarget } : w)),
+        workers: prev.workers.map((w) => (w.team === deletingCat ? { ...w, team: target } : w)),
       }));
       if (selectedTeamFilter === deletingCat) setSelectedTeamFilter('ALL');
     }
@@ -1601,10 +1809,18 @@ function PmtpSahaApp() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
+    reader.onerror = () => {
+      showToast('Yedek dosyası okunamadı');
+    };
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result));
-        const normalized = validateAndNormalizeState(isPlainObject(parsed) && 'data' in parsed ? parsed.data : parsed);
+        const parsed: unknown = JSON.parse(String(reader.result));
+        const candidate = isPlainObject(parsed) && 'data' in parsed ? parsed.data : parsed;
+        if (!isValidBackupObject(candidate)) {
+          showToast('Geçersiz yedek dosyası');
+          return;
+        }
+        const normalized = validateAndNormalizeState(candidate);
         if (!normalized) {
           showToast('Geçersiz yedek dosyası');
           return;
@@ -1688,22 +1904,40 @@ function PmtpSahaApp() {
             <div className="grid grid-cols-3 gap-1.5 bg-gray-800/80 p-1 rounded-xl border border-gray-700/60">
               <button
                 type="button"
-                onClick={() => setState((prev) => ({ ...prev, portfolioFilter: 'all' }))}
-                className={'py-2 text-xs font-semibold rounded-lg ' + (state.portfolioFilter === 'all' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')}
+                onClick={() => {
+                  setOpenSwipeId(null);
+                  setState((prev) => ({ ...prev, portfolioFilter: 'all' }));
+                }}
+                className={
+                  'py-2 text-xs font-semibold rounded-lg ' +
+                  (state.portfolioFilter === 'all' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')
+                }
               >
                 Tümü ({projectCounts.all})
               </button>
               <button
                 type="button"
-                onClick={() => setState((prev) => ({ ...prev, portfolioFilter: 'active' }))}
-                className={'py-2 text-xs font-semibold rounded-lg ' + (state.portfolioFilter === 'active' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')}
+                onClick={() => {
+                  setOpenSwipeId(null);
+                  setState((prev) => ({ ...prev, portfolioFilter: 'active' }));
+                }}
+                className={
+                  'py-2 text-xs font-semibold rounded-lg ' +
+                  (state.portfolioFilter === 'active' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')
+                }
               >
                 Aktif ({projectCounts.active})
               </button>
               <button
                 type="button"
-                onClick={() => setState((prev) => ({ ...prev, portfolioFilter: 'completed' }))}
-                className={'py-2 text-xs font-semibold rounded-lg ' + (state.portfolioFilter === 'completed' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')}
+                onClick={() => {
+                  setOpenSwipeId(null);
+                  setState((prev) => ({ ...prev, portfolioFilter: 'completed' }));
+                }}
+                className={
+                  'py-2 text-xs font-semibold rounded-lg ' +
+                  (state.portfolioFilter === 'completed' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')
+                }
               >
                 Eski ({projectCounts.completed})
               </button>
@@ -1772,6 +2006,19 @@ function PmtpSahaApp() {
               </div>
             </div>
 
+            {!activeProject && (
+              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-200">
+                <span>Aktif proje seçili değil. Kayıtlar &quot;Genel&quot; altında tutulur.</span>
+                <button
+                  type="button"
+                  onClick={() => setState((prev) => ({ ...prev, activeTab: 'portfolio' }))}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500/20 font-semibold whitespace-nowrap"
+                >
+                  Portföye Git
+                </button>
+              </div>
+            )}
+
             <div className="bg-gray-800 border border-gray-700/80 rounded-2xl p-4 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -1779,7 +2026,9 @@ function PmtpSahaApp() {
                   <input
                     type="date"
                     value={reportDate}
-                    onChange={(e) => setReportDate(e.target.value)}
+                    onChange={(e) => {
+                      if (e.target.value) setReportDate(e.target.value);
+                    }}
                     className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
                   />
                 </div>
@@ -1913,18 +2162,37 @@ function PmtpSahaApp() {
               </button>
             </div>
 
+            {!activeProject && (
+              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-200">
+                <span>Aktif proje seçili değil. Puantaj &quot;Genel&quot; altında tutulur.</span>
+                <button
+                  type="button"
+                  onClick={() => setState((prev) => ({ ...prev, activeTab: 'portfolio' }))}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500/20 font-semibold whitespace-nowrap"
+                >
+                  Portföye Git
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-1.5 bg-gray-800/80 p-1 rounded-xl border border-gray-700/60">
               <button
                 type="button"
                 onClick={() => setTsViewMode('daily')}
-                className={'py-2 text-xs font-semibold rounded-lg ' + (tsViewMode === 'daily' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')}
+                className={
+                  'py-2 text-xs font-semibold rounded-lg ' +
+                  (tsViewMode === 'daily' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')
+                }
               >
                 Günlük Giriş
               </button>
               <button
                 type="button"
                 onClick={() => setTsViewMode('monthly')}
-                className={'py-2 text-xs font-semibold rounded-lg ' + (tsViewMode === 'monthly' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')}
+                className={
+                  'py-2 text-xs font-semibold rounded-lg ' +
+                  (tsViewMode === 'monthly' ? 'bg-gray-700 text-white shadow' : 'text-gray-400')
+                }
               >
                 Aylık Özet
               </button>
@@ -1937,7 +2205,7 @@ function PmtpSahaApp() {
                   <input
                     type="date"
                     value={tsDate}
-                    onChange={(e) => setTsDate(e.target.value)}
+                    onChange={(e) => handleTsDateChange(e.target.value)}
                     className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
                   />
                 </div>
@@ -1947,7 +2215,9 @@ function PmtpSahaApp() {
                   <input
                     type="month"
                     value={tsMonth}
-                    onChange={(e) => setTsMonth(e.target.value)}
+                    onChange={(e) => {
+                      if (e.target.value) setTsMonth(e.target.value);
+                    }}
                     className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-white"
                   />
                 </div>
@@ -1957,7 +2227,11 @@ function PmtpSahaApp() {
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs font-semibold text-blue-400">Firma</label>
-                    <button type="button" onClick={() => openCategoryManager('company')} className="text-[11px] font-semibold text-blue-400">
+                    <button
+                      type="button"
+                      onClick={() => openCategoryManager('company')}
+                      className="text-[11px] font-semibold text-blue-400"
+                    >
                       Yönet / Ekle
                     </button>
                   </div>
@@ -1976,7 +2250,11 @@ function PmtpSahaApp() {
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs font-semibold text-amber-400">Ekip</label>
-                    <button type="button" onClick={() => openCategoryManager('team')} className="text-[11px] font-semibold text-amber-400">
+                    <button
+                      type="button"
+                      onClick={() => openCategoryManager('team')}
+                      className="text-[11px] font-semibold text-amber-400"
+                    >
                       Yönet / Ekle
                     </button>
                   </div>
@@ -2026,21 +2304,31 @@ function PmtpSahaApp() {
                 <div className="grid grid-cols-3 gap-2">
                   <div className="bg-gray-800 border border-gray-700/70 rounded-2xl p-3 text-center">
                     <span className="block text-[11px] text-gray-400">İşaretli</span>
-                    <span className="text-lg font-extrabold text-white block">{dailyStats.markedCount}/{dailyStats.totalWorkers}</span>
+                    <span className="text-lg font-extrabold text-white block">
+                      {dailyStats.markedCount}/{dailyStats.totalWorkers}
+                    </span>
                   </div>
                   <div className="bg-gray-800 border border-gray-700/70 rounded-2xl p-3 text-center">
                     <span className="block text-[11px] text-gray-400">Adam-Gün</span>
-                    <span className="text-lg font-extrabold text-emerald-400 block">{dailyStats.totalManDays.toFixed(1)}</span>
+                    <span className="text-lg font-extrabold text-emerald-400 block">
+                      {dailyStats.totalManDays.toFixed(1)}
+                    </span>
                   </div>
                   <div className="bg-gray-800 border border-gray-700/70 rounded-2xl p-3 text-center">
                     <span className="block text-[11px] text-gray-400">Mesai</span>
-                    <span className="text-lg font-extrabold text-amber-400 block">{dailyStats.totalOvertime} sa</span>
+                    <span className="text-lg font-extrabold text-amber-400 block">
+                      {dailyStats.totalOvertime} sa
+                    </span>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 bg-gray-800 border border-gray-700/70 rounded-xl px-3 py-2">
                   <span className="text-xs text-gray-400">
-                    {dailyStats.unmarkedCount > 0 ? `${dailyStats.unmarkedCount} kişi işaretlenmedi` : 'Tümü işaretli'}
+                    {dailyStats.totalWorkers === 0
+                      ? 'Personel yok'
+                      : dailyStats.unmarkedCount > 0
+                        ? `${dailyStats.unmarkedCount} kişi işaretlenmedi`
+                        : 'Tümü işaretli'}
                   </span>
                   <div className="flex gap-1.5">
                     <button
@@ -2060,119 +2348,146 @@ function PmtpSahaApp() {
                   </div>
                 </div>
 
-                <div className="space-y-3">
-                  {filteredWorkers.map((worker) => {
-                    const rec = dayAttendance[worker.id] || { status: null, overtime: 0 };
-                    return (
-                      <div key={worker.id} className="bg-gray-800 border border-gray-700/80 rounded-2xl p-4 space-y-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <h4 className="text-sm font-bold text-white truncate">{worker.name}</h4>
-                              {rec.status === null && (
-                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-gray-700 text-gray-300">
-                                  İşaretlenmedi
-                                </span>
-                              )}
+                {filteredWorkers.length === 0 ? (
+                  <div className="bg-gray-800 border border-dashed border-gray-700 rounded-2xl p-8 text-center space-y-3">
+                    <p className="text-sm text-gray-300">Bu filtreye uyan personel bulunamadı.</p>
+                    <div className="flex justify-center gap-2">
+                      {(selectedCompanyFilter !== 'ALL' || selectedTeamFilter !== 'ALL') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCompanyFilter('ALL');
+                            setSelectedTeamFilter('ALL');
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-gray-700 text-xs font-semibold text-white"
+                        >
+                          Filtreleri Temizle
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={openNewWorkerModal}
+                        className="px-3.5 py-2 rounded-xl bg-blue-600 text-xs font-semibold text-white"
+                      >
+                        + Personel Ekle
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {filteredWorkers.map((worker) => {
+                      const rec = dayAttendance[worker.id] || { status: null, overtime: 0 };
+                      return (
+                        <div key={worker.id} className="bg-gray-800 border border-gray-700/80 rounded-2xl p-4 space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h4 className="text-sm font-bold text-white truncate">{worker.name}</h4>
+                                {rec.status === null && (
+                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-gray-700 text-gray-300">
+                                    İşaretlenmedi
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-gray-400">{worker.role}</p>
                             </div>
-                            <p className="text-xs text-gray-400">{worker.role}</p>
-                          </div>
-                          <div className="flex gap-1 flex-shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => openEditWorkerModal(worker)}
-                              className="px-2 py-1 rounded-lg text-[11px] font-semibold text-gray-300 bg-gray-900 border border-gray-700"
-                            >
-                              Düzenle
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDialog({ type: 'delete-worker', worker })}
-                              aria-label={`${worker.name} personelini sil`}
-                              className="px-2 py-1 rounded-lg text-xs font-bold text-gray-400 hover:text-red-400"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <div className="bg-blue-500/10 border border-blue-500/25 rounded-xl px-2.5 py-1.5">
-                            <span className="block text-[10px] font-semibold uppercase text-blue-400">Firma</span>
-                            <select
-                              value={worker.company}
-                              onChange={(e) => handleUpdateAffiliation(worker.id, 'company', e.target.value)}
-                              className="w-full bg-transparent text-xs font-semibold text-blue-100 focus:outline-none mt-0.5"
-                            >
-                              {state.companies.map((c) => (
-                                <option key={c} value={c} className="bg-gray-900 text-white">{c}</option>
-                              ))}
-                            </select>
-                          </div>
-                          <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl px-2.5 py-1.5">
-                            <span className="block text-[10px] font-semibold uppercase text-amber-400">Ekip</span>
-                            <select
-                              value={worker.team}
-                              onChange={(e) => handleUpdateAffiliation(worker.id, 'team', e.target.value)}
-                              className="w-full bg-transparent text-xs font-semibold text-amber-100 focus:outline-none mt-0.5"
-                            >
-                              {state.teams.map((t) => (
-                                <option key={t} value={t} className="bg-gray-900 text-white">{t}</option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-700/60">
-                          <div className="flex items-center gap-1.5">
-                            {([1, 0.5, 0] as const).map((val) => (
+                            <div className="flex gap-1 flex-shrink-0">
                               <button
-                                key={val}
                                 type="button"
-                                onClick={() => handleSetAttendance(worker.id, val)}
-                                className={
-                                  'px-3 py-1.5 rounded-xl text-xs font-bold ' +
-                                  (rec.status === val
-                                    ? val === 1
-                                      ? 'bg-emerald-600 text-white'
-                                      : val === 0.5
-                                        ? 'bg-amber-600 text-white'
-                                        : 'bg-red-600 text-white'
-                                    : 'bg-gray-900 text-gray-400 border border-gray-700')
-                                }
+                                onClick={() => openEditWorkerModal(worker)}
+                                className="px-2 py-1 rounded-lg text-[11px] font-semibold text-gray-300 bg-gray-900 border border-gray-700"
                               >
-                                {val === 1 ? 'Tam (1.0)' : val === 0.5 ? 'Yarım (0.5)' : 'Yok (0)'}
+                                Düzenle
                               </button>
-                            ))}
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDialog({ type: 'delete-worker', worker })}
+                                aria-label={`${worker.name} personelini sil`}
+                                className="px-2 py-1 rounded-lg text-xs font-bold text-gray-400 hover:text-red-400"
+                              >
+                                ✕
+                              </button>
+                            </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5 bg-gray-900 border border-gray-700 rounded-xl px-2 py-1">
-                            <span className="text-[11px] text-gray-400">Mesai:</span>
-                            <button
-                              type="button"
-                              onClick={() => handleChangeOvertime(worker.id, -1)}
-                              aria-label="Mesai azalt"
-                              className="w-6 h-6 rounded-lg bg-gray-800 text-gray-200 font-bold text-xs"
-                            >
-                              −
-                            </button>
-                            <span className="text-xs font-bold text-amber-400 min-w-[28px] text-center">
-                              {rec.overtime}s
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleChangeOvertime(worker.id, 1)}
-                              aria-label="Mesai artır"
-                              className="w-6 h-6 rounded-lg bg-gray-800 text-gray-200 font-bold text-xs"
-                            >
-                              +
-                            </button>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div className="bg-blue-500/10 border border-blue-500/25 rounded-xl px-2.5 py-1.5">
+                              <span className="block text-[10px] font-semibold uppercase text-blue-400">Firma</span>
+                              <select
+                                value={worker.company}
+                                onChange={(e) => handleUpdateAffiliation(worker.id, 'company', e.target.value)}
+                                className="w-full bg-transparent text-xs font-semibold text-blue-100 focus:outline-none mt-0.5"
+                              >
+                                {state.companies.map((c) => (
+                                  <option key={c} value={c} className="bg-gray-900 text-white">{c}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl px-2.5 py-1.5">
+                              <span className="block text-[10px] font-semibold uppercase text-amber-400">Ekip</span>
+                              <select
+                                value={worker.team}
+                                onChange={(e) => handleUpdateAffiliation(worker.id, 'team', e.target.value)}
+                                className="w-full bg-transparent text-xs font-semibold text-amber-100 focus:outline-none mt-0.5"
+                              >
+                                {state.teams.map((t) => (
+                                  <option key={t} value={t} className="bg-gray-900 text-white">{t}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-700/60">
+                            <div className="flex items-center gap-1.5">
+                              {([1, 0.5, 0] as const).map((val) => (
+                                <button
+                                  key={val}
+                                  type="button"
+                                  onClick={() => handleSetAttendance(worker.id, val)}
+                                  className={
+                                    'px-3 py-1.5 rounded-xl text-xs font-bold ' +
+                                    (rec.status === val
+                                      ? val === 1
+                                        ? 'bg-emerald-600 text-white'
+                                        : val === 0.5
+                                          ? 'bg-amber-600 text-white'
+                                          : 'bg-red-600 text-white'
+                                      : 'bg-gray-900 text-gray-400 border border-gray-700')
+                                  }
+                                >
+                                  {val === 1 ? 'Tam (1.0)' : val === 0.5 ? 'Yarım (0.5)' : 'Yok (0)'}
+                                </button>
+                              ))}
+                            </div>
+
+                            <div className="flex items-center gap-1.5 bg-gray-900 border border-gray-700 rounded-xl px-2 py-1">
+                              <span className="text-[11px] text-gray-400">Mesai:</span>
+                              <button
+                                type="button"
+                                onClick={() => handleChangeOvertime(worker.id, -1)}
+                                aria-label="Mesai azalt"
+                                className="w-6 h-6 rounded-lg bg-gray-800 text-gray-200 font-bold text-xs"
+                              >
+                                −
+                              </button>
+                              <span className="text-xs font-bold text-amber-400 min-w-[28px] text-center">
+                                {rec.overtime}s
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleChangeOvertime(worker.id, 1)}
+                                aria-label="Mesai artır"
+                                className="w-6 h-6 rounded-lg bg-gray-800 text-gray-200 font-bold text-xs"
+                              >
+                                +
+                              </button>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
               </>
             ) : (
               <div className="space-y-3">
@@ -2183,40 +2498,50 @@ function PmtpSahaApp() {
                   </div>
                   <div className="bg-gray-800 border border-gray-700/70 rounded-2xl p-3 text-center">
                     <span className="block text-[11px] text-gray-400">Toplam AG</span>
-                    <span className="text-lg font-extrabold text-emerald-400 block">{monthlySummary.totals.manDays.toFixed(1)}</span>
+                    <span className="text-lg font-extrabold text-emerald-400 block">
+                      {monthlySummary.totals.manDays.toFixed(1)}
+                    </span>
                   </div>
                   <div className="bg-gray-800 border border-gray-700/70 rounded-2xl p-3 text-center">
                     <span className="block text-[11px] text-gray-400">Mesai</span>
-                    <span className="text-lg font-extrabold text-amber-400 block">{monthlySummary.totals.overtime} sa</span>
+                    <span className="text-lg font-extrabold text-amber-400 block">
+                      {monthlySummary.totals.overtime} sa
+                    </span>
                   </div>
                 </div>
 
-                <div className="bg-gray-800 border border-gray-700/80 rounded-2xl overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-gray-900 border-b border-gray-700 text-[11px] text-gray-400 uppercase">
-                        <th className="py-2.5 px-3">Personel</th>
-                        <th className="py-2.5 px-2 text-center">T</th>
-                        <th className="py-2.5 px-2 text-center">Y</th>
-                        <th className="py-2.5 px-2 text-center">Yok</th>
-                        <th className="py-2.5 px-2 text-right">AG</th>
-                        <th className="py-2.5 px-3 text-right">Mesai</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-700/60">
-                      {monthlySummary.rows.map((r) => (
-                        <tr key={r.worker.id}>
-                          <td className="py-2.5 px-3 font-semibold text-white whitespace-nowrap">{r.worker.name}</td>
-                          <td className="py-2.5 px-2 text-center text-emerald-400 font-semibold">{r.fullDays}</td>
-                          <td className="py-2.5 px-2 text-center text-amber-400 font-semibold">{r.halfDays}</td>
-                          <td className="py-2.5 px-2 text-center text-red-400 font-semibold">{r.absentDays}</td>
-                          <td className="py-2.5 px-2 text-right text-white font-bold">{r.totalManDays.toFixed(1)}</td>
-                          <td className="py-2.5 px-3 text-right text-amber-300 font-bold">{r.totalOvertime}s</td>
+                {monthlySummary.rows.length === 0 ? (
+                  <div className="bg-gray-800 border border-dashed border-gray-700 rounded-2xl p-8 text-center text-sm text-gray-300">
+                    Bu filtrede listelenecek personel yok.
+                  </div>
+                ) : (
+                  <div className="bg-gray-800 border border-gray-700/80 rounded-2xl overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-gray-900 border-b border-gray-700 text-[11px] text-gray-400 uppercase">
+                          <th className="py-2.5 px-3">Personel</th>
+                          <th className="py-2.5 px-2 text-center">T</th>
+                          <th className="py-2.5 px-2 text-center">Y</th>
+                          <th className="py-2.5 px-2 text-center">Yok</th>
+                          <th className="py-2.5 px-2 text-right">AG</th>
+                          <th className="py-2.5 px-3 text-right">Mesai</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-gray-700/60">
+                        {monthlySummary.rows.map((r) => (
+                          <tr key={r.worker.id}>
+                            <td className="py-2.5 px-3 font-semibold text-white whitespace-nowrap">{r.worker.name}</td>
+                            <td className="py-2.5 px-2 text-center text-emerald-400 font-semibold">{r.fullDays}</td>
+                            <td className="py-2.5 px-2 text-center text-amber-400 font-semibold">{r.halfDays}</td>
+                            <td className="py-2.5 px-2 text-center text-red-400 font-semibold">{r.absentDays}</td>
+                            <td className="py-2.5 px-2 text-right text-white font-bold">{r.totalManDays.toFixed(1)}</td>
+                            <td className="py-2.5 px-3 text-right text-amber-300 font-bold">{r.totalOvertime}s</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -2224,7 +2549,7 @@ function PmtpSahaApp() {
       </main>
 
       {/* Alt Menü */}
-      <nav className="fixed bottom-0 inset-x-0 z-30 bg-gray-900/95 backdrop-blur-md border-t border-gray-800">
+      <nav className="fixed bottom-0 inset-x-0 z-30 bg-gray-900/95 backdrop-blur-md border-t border-gray-800 pb-safe">
         <div className="max-w-2xl mx-auto grid grid-cols-3 px-2 py-2.5">
           {([
             ['portfolio', 'Portföy'],
@@ -2234,7 +2559,10 @@ function PmtpSahaApp() {
             <button
               key={key}
               type="button"
-              onClick={() => setState((prev) => ({ ...prev, activeTab: key }))}
+              onClick={() => {
+                setOpenSwipeId(null);
+                setState((prev) => ({ ...prev, activeTab: key }));
+              }}
               className={'py-1.5 text-xs font-bold ' + (state.activeTab === key ? 'text-blue-400' : 'text-gray-400')}
             >
               {label}
@@ -2244,7 +2572,11 @@ function PmtpSahaApp() {
       </nav>
 
       {/* MODAL: Proje Ekle / Düzenle */}
-      <Modal isOpen={projectModalOpen} onClose={() => setProjectModalOpen(false)} title={editingProjectId ? 'Projeyi Düzenle' : 'Yeni Proje Ekle'}>
+      <Modal
+        isOpen={projectModalOpen}
+        onClose={() => setProjectModalOpen(false)}
+        title={editingProjectId ? 'Projeyi Düzenle' : 'Yeni Proje Ekle'}
+      >
         <form onSubmit={handleSaveProject} className="space-y-3">
           <input
             type="text"
@@ -2296,7 +2628,11 @@ function PmtpSahaApp() {
             />
           </div>
           <div className="flex gap-2 pt-1">
-            <button type="button" onClick={() => setProjectModalOpen(false)} className="flex-1 py-2.5 rounded-xl bg-gray-700 text-sm font-semibold">
+            <button
+              type="button"
+              onClick={() => setProjectModalOpen(false)}
+              className="flex-1 py-2.5 rounded-xl bg-gray-700 text-sm font-semibold"
+            >
               Vazgeç
             </button>
             <button type="submit" className="flex-1 py-2.5 rounded-xl bg-blue-600 text-sm font-semibold text-white">
@@ -2307,7 +2643,11 @@ function PmtpSahaApp() {
       </Modal>
 
       {/* MODAL: Personel Ekle / Düzenle */}
-      <Modal isOpen={workerModalOpen} onClose={() => setWorkerModalOpen(false)} title={editingWorkerId ? 'Personeli Düzenle' : 'Yeni Personel Ekle'}>
+      <Modal
+        isOpen={workerModalOpen}
+        onClose={() => setWorkerModalOpen(false)}
+        title={editingWorkerId ? 'Personeli Düzenle' : 'Yeni Personel Ekle'}
+      >
         <form onSubmit={handleSaveWorker} className="space-y-3">
           <input
             type="text"
@@ -2344,7 +2684,11 @@ function PmtpSahaApp() {
             </select>
           </div>
           <div className="flex gap-2 pt-1">
-            <button type="button" onClick={() => setWorkerModalOpen(false)} className="flex-1 py-2.5 rounded-xl bg-gray-700 text-sm font-semibold">
+            <button
+              type="button"
+              onClick={() => setWorkerModalOpen(false)}
+              className="flex-1 py-2.5 rounded-xl bg-gray-700 text-sm font-semibold"
+            >
               Vazgeç
             </button>
             <button type="submit" className="flex-1 py-2.5 rounded-xl bg-blue-600 text-sm font-semibold text-white">
@@ -2377,23 +2721,33 @@ function PmtpSahaApp() {
           {deletingCat && (
             <div className="bg-red-900/40 border border-red-500/40 rounded-xl p-3 space-y-2">
               <p className="text-xs text-red-200">
-                "{deletingCat}" silinsin mi? Personellerin aktarılacağı grup:
+                &quot;{deletingCat}&quot; silinsin mi? Personellerin aktarılacağı grup:
               </p>
               <select
                 value={reassignTarget}
                 onChange={(e) => setReassignTarget(e.target.value)}
                 className="w-full bg-gray-900 border border-red-500/40 rounded-lg px-2.5 py-2 text-xs text-white"
               >
-                {categoryList.filter((x) => x !== deletingCat).map((x) => (
-                  <option key={x} value={x}>{x}</option>
-                ))}
+                {categoryList
+                  .filter((x) => x !== deletingCat)
+                  .map((x) => (
+                    <option key={x} value={x}>{x}</option>
+                  ))}
               </select>
               <div className="flex gap-2">
-                <button type="button" onClick={() => setDeletingCat(null)} className="flex-1 py-1.5 rounded-lg bg-gray-700 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setDeletingCat(null)}
+                  className="flex-1 py-1.5 rounded-lg bg-gray-700 text-xs font-semibold"
+                >
                   İptal
                 </button>
-                <button type="button" onClick={handleConfirmDeleteCategory} className="flex-1 py-1.5 rounded-lg bg-red-600 text-xs font-semibold text-white">
-                  Aktar & Sil
+                <button
+                  type="button"
+                  onClick={handleConfirmDeleteCategory}
+                  className="flex-1 py-1.5 rounded-lg bg-red-600 text-xs font-semibold text-white"
+                >
+                  Aktar &amp; Sil
                 </button>
               </div>
             </div>
@@ -2401,22 +2755,32 @@ function PmtpSahaApp() {
 
           <div className="space-y-2">
             {categoryList.map((item) => (
-              <div key={item} className="bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+              <div
+                key={item}
+                className="bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 flex items-center justify-between gap-2"
+              >
                 {renamingOld === item ? (
-                  <div className="flex items-center gap-2 w-full">
+                  <form onSubmit={handleSaveRenameCategory} className="flex items-center gap-2 w-full">
                     <input
                       type="text"
                       value={renamingVal}
                       onChange={(e) => setRenamingVal(e.target.value)}
                       className="flex-1 bg-gray-800 border border-blue-500 rounded-lg px-2 py-1 text-xs text-white"
                     />
-                    <button type="button" onClick={handleSaveRenameCategory} className="px-2 py-1 rounded bg-emerald-600 text-xs font-semibold text-white">
+                    <button
+                      type="submit"
+                      className="px-2 py-1 rounded bg-emerald-600 text-xs font-semibold text-white"
+                    >
                       OK
                     </button>
-                    <button type="button" onClick={() => setRenamingOld(null)} className="px-2 py-1 rounded bg-gray-700 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setRenamingOld(null)}
+                      className="px-2 py-1 rounded bg-gray-700 text-xs"
+                    >
                       İptal
                     </button>
-                  </div>
+                  </form>
                 ) : (
                   <>
                     <span className="text-xs font-semibold text-white truncate">{item}</span>
@@ -2424,6 +2788,7 @@ function PmtpSahaApp() {
                       <button
                         type="button"
                         onClick={() => {
+                          setDeletingCat(null);
                           setRenamingOld(item);
                           setRenamingVal(item);
                         }}
@@ -2436,6 +2801,7 @@ function PmtpSahaApp() {
                         disabled={categoryList.length <= 1}
                         onClick={() => {
                           const others = categoryList.filter((x) => x !== item);
+                          setRenamingOld(null);
                           setDeletingCat(item);
                           setReassignTarget(others[0] || '');
                         }}
@@ -2465,11 +2831,25 @@ function PmtpSahaApp() {
               <div className="text-gray-400">Personel</div>
             </div>
           </div>
-          <button type="button" onClick={handleExportJSON} className="w-full py-2.5 rounded-xl bg-blue-600 text-sm font-semibold text-white">
+          <button
+            type="button"
+            onClick={handleExportJSON}
+            className="w-full py-2.5 rounded-xl bg-blue-600 text-sm font-semibold text-white"
+          >
             JSON Yedek İndir
           </button>
-          <input ref={fileInputRef} type="file" accept=".json,application/json" onChange={handleImportJSON} className="hidden" />
-          <button type="button" onClick={() => fileInputRef.current?.click()} className="w-full py-2.5 rounded-xl bg-gray-700 text-sm font-semibold text-white">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleImportJSON}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="w-full py-2.5 rounded-xl bg-gray-700 text-sm font-semibold text-white"
+          >
             JSON Yedek Yükle
           </button>
           <button
@@ -2501,15 +2881,26 @@ function PmtpSahaApp() {
       >
         <div className="space-y-4">
           <p className="text-sm text-gray-200">
-            {confirmDialog?.type === 'delete-project' && `"${confirmDialog.project.name}" projesini silmek istediğinize emin misiniz?`}
-            {confirmDialog?.type === 'delete-worker' && `"${confirmDialog.worker.name}" personelini çıkarmak istediğinize emin misiniz?`}
-            {confirmDialog?.type === 'reset-all' && 'Tüm kayıtlar silinerek varsayılan örneklere dönülecektir. Emin misiniz?'}
+            {confirmDialog?.type === 'delete-project' &&
+              `"${confirmDialog.project.name}" projesini silmek istediğinize emin misiniz?`}
+            {confirmDialog?.type === 'delete-worker' &&
+              `"${confirmDialog.worker.name}" personelini çıkarmak istediğinize emin misiniz?`}
+            {confirmDialog?.type === 'reset-all' &&
+              'Tüm kayıtlar silinerek varsayılan örneklere dönülecektir. Emin misiniz?'}
           </p>
           <div className="flex gap-2">
-            <button type="button" onClick={() => setConfirmDialog(null)} className="flex-1 py-2.5 rounded-xl bg-gray-700 text-sm font-semibold">
+            <button
+              type="button"
+              onClick={() => setConfirmDialog(null)}
+              className="flex-1 py-2.5 rounded-xl bg-gray-700 text-sm font-semibold"
+            >
               İptal
             </button>
-            <button type="button" onClick={handleConfirmAccept} className="flex-1 py-2.5 rounded-xl bg-red-600 text-sm font-semibold text-white">
+            <button
+              type="button"
+              onClick={handleConfirmAccept}
+              className="flex-1 py-2.5 rounded-xl bg-red-600 text-sm font-semibold text-white"
+            >
               Evet
             </button>
           </div>
@@ -2540,7 +2931,7 @@ function PmtpSahaApp() {
 export function App() {
   return (
     <AppErrorBoundary>
-      <PmtpSahaApp />
+      <PmppSahaApp />
     </AppErrorBoundary>
   );
 }
