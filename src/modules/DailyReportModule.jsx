@@ -96,10 +96,6 @@ const getMonthDays = (monthStr) => {
   return list;
 };
 
-// ==========================================
-// GENEL YARDIMCILAR (HTML ESCAPE, STORAGE, SICAKLIK, BETON, GÖRSEL)
-// ==========================================
-
 /**
  * PDF HTML şablonuna basılacak kullanıcı metinlerini güvenli hale getirir.
  */
@@ -254,21 +250,6 @@ const WEATHER_OPTIONS = [
 const getWeatherEmoji = (weather) => {
   return WEATHER_OPTIONS.find(w => w.value === weather)?.short || '☀️';
 };
-
-/**
- * Galeriden seçilen fotoğrafı A4 baskıya uygun netlikte sıkıştırır.
- */
-const CONCRETE_CLASSES = [
-  'C16/20',
-  'C20/25',
-  'C25/30',
-  'C30/37',
-  'C35/45',
-  'C40/50',
-  'C45/55',
-  'C50/60',
-  'Grobeton'
-];
 
 /**
  * Galeriden seçilen fotoğrafı A4 baskıya uygun netlikte sıkıştırır.
@@ -558,6 +539,9 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
     if (currentReport) {
       const closed = Boolean(currentReport.isClosed);
       setWeather(currentReport.weather || 'Güneşli');
+      const temps = extractReportTemps(currentReport);
+      setTempMin(temps.minStr);
+      setTempMax(temps.maxStr);
 
       // Puantaj satırlarını yükle (Direkt / İndirekt ayrımı ve eski kayıtlarla uyumlu)
       const savedPersonnel = (currentReport.personnel || []).map(p => {
@@ -939,39 +923,6 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
     });
   };
 
-  const updatePersonnelCount = (id, val) => {
-    isDirtyRef.current = true;
-    setPersonnel(prev => prev.map(p => p.id === id ? { ...p, count: val } : p));
-  };
-
-  const updateEquipmentField = (id, field, value) => {
-    isDirtyRef.current = true;
-    setEquipment(prev => prev.map(e => {
-      if (e.id !== id) return e;
-      if (field === 'status' && value !== 'fault') {
-        return { ...e, status: value, faultNote: '' };
-      }
-      return { ...e, [field]: value };
-    }));
-  };
-
-  // --- Günlük Beton Satır İşlemleri ---
-  const handleAddConcreteRow = () => {
-    if (isClosed) return showToast('Günü kapatılmış rapor değiştirilemez.', 'warning');
-    const grade = (newConcreteGrade === 'OTHER' ? customConcreteGrade : newConcreteGrade).trim();
-    if (!grade) {
-      showToast('Lütfen beton sınıfını seçin veya yazın.', 'warning');
-      return;
-    }
-    const volNum = parseVolume(newConcreteVolume);
-    if (volNum <= 0) {
-      showToast('Lütfen 0\'dan büyük geçerli bir beton miktarı (m³) girin.', 'warning');
-      return;
-    }
-
-    isDirtyRef.current = true;
-    const nextRow = {
-      id: genId('conc'),
   const updatePersonnelField = (id, field, val) => {
     const cleaned = val === '' ? '' : String(val).replace(/[^0-9]/g, '');
     isDirtyRef.current = true;
@@ -987,6 +938,127 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
       }
       return { ...e, [field]: value };
     }));
+  };
+
+  // ==========================================
+  // FOTOĞRAF EKLEME / AÇIKLAMA / SİLME İŞLEMLERİ
+  // ==========================================
+
+  const handlePhotoUpload = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0 || !projectId || !currentReportKey) return;
+    if (isClosed) {
+      showToast('Günü kapatılmış rapora fotoğraf eklenemez.', 'warning');
+      return;
+    }
+
+    setIsUploadingPhotos(true);
+    let addedCount = 0;
+
+    try {
+      const prepared = [];
+      for (const file of files) {
+        if (!file.type.startsWith('image/')) continue;
+        try {
+          const dataUrl = await compressImageFile(file, 1000, 0.68);
+          prepared.push({
+            projectId,
+            date: selectedDate,
+            reportKey: currentReportKey,
+            dataUrl,
+            caption: '',
+            createdAt: Date.now() + prepared.length
+          });
+        } catch (err) {
+          console.error('Görsel sıkıştırma hatası:', err);
+        }
+      }
+
+      if (prepared.length === 0) {
+        showToast('Eklenebilecek geçerli bir görsel bulunamadı.', 'warning');
+        return;
+      }
+
+      if (useLocal) {
+        const existing = readLocal(lsPhotosKey, []);
+        const newItems = prepared.map(item => ({ id: genId('ph'), ...item }));
+        const nextList = [...existing, ...newItems];
+        const ok = writeLocal(lsPhotosKey, nextList);
+        if (!ok) {
+          showToast('Cihaz depolama alanı dolu. Daha az veya küçük fotoğraf deneyin.', 'error');
+          return;
+        }
+        setPhotos(nextList);
+        addedCount = newItems.length;
+      } else {
+        const photosRef = collection(db, 'artifacts', appId, 'users', user.uid, 'dailyReportPhotos');
+        for (const item of prepared) {
+          await addDoc(photosRef, item);
+          addedCount += 1;
+        }
+      }
+
+      if (addedCount > 0) {
+        showToast(`${addedCount} fotoğraf eklendi.`);
+      }
+    } catch (err) {
+      console.error('Fotoğraf yükleme hatası:', err);
+      showToast('Fotoğraf yüklenirken bir hata oluştu.', 'error');
+    } finally {
+      setIsUploadingPhotos(false);
+    }
+  };
+
+  const handlePhotoCaptionChange = (photoId, value) => {
+    setPhotos(prev => prev.map(ph => ph.id === photoId ? { ...ph, caption: value } : ph));
+  };
+
+  const persistPhotoCaption = async (photoId, value) => {
+    if (isClosed) return;
+    if (useLocal) {
+      const existing = readLocal(lsPhotosKey, []);
+      const nextList = existing.map(ph => ph.id === photoId ? { ...ph, caption: value } : ph);
+      writeLocal(lsPhotosKey, nextList);
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'artifacts', appId, 'users', user.uid, 'dailyReportPhotos', photoId), {
+        caption: value
+      });
+    } catch (err) {
+      console.error('Fotoğraf açıklaması kaydedilemedi:', err);
+      showToast('Açıklama güncellenemedi.', 'error');
+    }
+  };
+
+  const requestDeletePhoto = (photo) => {
+    if (isClosed || !photo) return;
+    setConfirmModal({
+      title: 'Fotoğrafı Sil',
+      message: 'Bu fotoğraf günlük rapordan kalıcı olarak silinsin mi?',
+      confirmLabel: 'Evet, Sil',
+      cancelLabel: 'Vazgeç',
+      tone: 'danger',
+      onConfirm: async () => {
+        setConfirmModal(null);
+        if (useLocal) {
+          const existing = readLocal(lsPhotosKey, []);
+          const nextList = existing.filter(ph => ph.id !== photo.id);
+          writeLocal(lsPhotosKey, nextList);
+          setPhotos(nextList);
+          showToast('Fotoğraf silindi.', 'info');
+          return;
+        }
+        try {
+          await deleteDoc(doc(db, 'artifacts', appId, 'users', user.uid, 'dailyReportPhotos', photo.id));
+          showToast('Fotoğraf silindi.', 'info');
+        } catch (err) {
+          console.error('Fotoğraf silme hatası:', err);
+          showToast('Fotoğraf silinirken hata oluştu.', 'error');
+        }
+      }
+    });
   };
 
   // ==========================================
@@ -1232,53 +1304,6 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
       freezingDays
     };
   }, [monthDays, monthReportsMap]);
-
-  // Aylık Puantaj Matrisi
-  const monthlyPersonnelData = useMemo(() => {
-    const companyMap = new Map();
-
-    monthDays.forEach(d => {
-      const rep = monthReportsMap[d.dateStr];
-      if (!rep || !Array.isArray(rep.personnel)) return;
-      rep.personnel.forEach(p => {
-        const name = (p.company || '').trim();
-        if (!name) return;
-        const key = normalizeName(name);
-        const count = parseInt(p.count, 10) || 0;
-        if (!companyMap.has(key)) {
-          companyMap.set(key, {
-            key,
-            label: name,
-            isArchived: archivedCompanyNames.has(key),
-            byDate: {},
-            total: 0,
-            daysWorked: 0
-          });
-        }
-        const entry = companyMap.get(key);
-        entry.byDate[d.dateStr] = (entry.byDate[d.dateStr] || 0) + count;
-      });
-    });
-
-    (masterConfig.personnelMaster || [])
-      .filter(m => m.active !== false)
-      .forEach(m => {
-        const key = normalizeName(m.company);
-        if (!companyMap.has(key)) {
-          companyMap.set(key, {
-            key,
-            label: m.company,
-            isArchived: false,
-            byDate: {},
-            total: 0,
-            daysWorked: 0
-          });
-        }
-      });
-
-    const dailyTotals = {};
-    let grandTotal = 0;
-    let peakDay = null;
 
   // Aylık Puantaj Matrisi (Direkt / İndirekt Ayrımı ile)
   const monthlyPersonnelData = useMemo(() => {
@@ -1838,7 +1863,11 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
           .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #047857; padding-bottom: 6px; margin-bottom: 10px; }
           .header h1 { margin: 0; color: #064e3b; font-size: 17px; text-transform: uppercase; }
           .header p { margin: 2px 0 0 0; color: #475569; font-size: 11px; font-weight: bold; }
-          .col-name { width: 138px; text-align: left; padding-left: 6px; padding-right: 4px; white-space: nowrap; text-overflow: ellipsis; font-size: 9px; }
+          .header-stats { text-align: right; font-size: 9.5px; color: #065f46; font-weight: bold; line-height: 1.45; }
+          table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+          th, td { border: 1px solid #cbd5e1; padding: 3px 1px; text-align: center; font-size: 8px; }
+          th { background: #f1f5f9; color: #334155; font-weight: bold; font-size: 8px; }
+          .col-name { width: 138px; text-align: left; padding-left: 6px; padding-right: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 9px; }
           .col-stat { width: 38px; background: #f8fafc; font-weight: bold; font-size: 8.5px; }
           .col-direct { background: #ecfdf5; color: #047857; }
           .col-indirect { background: #f0f9ff; color: #0369a1; }
@@ -2120,6 +2149,54 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                   <span className="pr-2 text-gray-400 font-bold text-[11px] flex-shrink-0">°C</span>
                 </div>
               </div>
+
+              {/* En Yüksek Sıcaklık */}
+              <div className={`bg-white border rounded-xl p-2 shadow-sm transition-colors ${
+                maxTempNumeric !== null && maxTempNumeric < 0 ? 'border-blue-400 bg-blue-50/30' : 'border-gray-200'
+              } ${isClosed ? 'opacity-60' : ''}`}>
+                <label className="block text-[9.5px] font-extrabold text-orange-600 uppercase tracking-wider mb-1.5 px-0.5">
+                  En Yüksek (°C)
+                </label>
+                <div className="flex items-center border border-gray-200 bg-gray-50/70 rounded-lg overflow-hidden">
+                  <button
+                    type="button"
+                    disabled={isClosed}
+                    onClick={() => toggleTempSign(setTempMax)}
+                    title="Artı / Eksi değiştir"
+                    className={`px-2 py-2 text-[11px] font-extrabold border-r transition-colors flex-shrink-0 ${
+                      tempMax.startsWith('-')
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'
+                    }`}
+                  >
+                    +/-
+                  </button>
+                  <input
+                    disabled={isClosed}
+                    type="text"
+                    inputMode="decimal"
+                    value={tempMax}
+                    onChange={(e) => {
+                      isDirtyRef.current = true;
+                      setTempMax(sanitizeTemperature(e.target.value));
+                    }}
+                    placeholder="6"
+                    className={`w-full min-w-0 bg-transparent px-1 py-2 text-sm font-extrabold text-center focus:outline-none ${
+                      maxTempNumeric !== null && maxTempNumeric < 0 ? 'text-blue-700' : 'text-gray-800'
+                    }`}
+                  />
+                  <span className="pr-2 text-gray-400 font-bold text-[11px] flex-shrink-0">°C</span>
+                </div>
+              </div>
+            </div>
+
+            {hasTempRangeError && (
+              <div className="bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-xl text-[11px] font-bold flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+                En düşük sıcaklık ({minTempNumeric}°C), en yüksek sıcaklıktan ({maxTempNumeric}°C) büyük olamaz.
+              </div>
+            )}
+          </div>
 
           {/* 2. PUANTAJ (OTOMATİK GELEN KALICI FİRMA / EKİP LİSTESİ - DİREKT / İNDİREKT) */}
           <div className="px-5 mt-6">
@@ -2767,16 +2844,6 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
               </button>
             </div>
 
-            {/* ALT SEKME: HAVA DURUMU / PUANTAJ / BETON */}
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                onClick={() => setMonthlyTab('weather')}
-                className={`py-2.5 px-1 rounded-xl text-[11px] font-extrabold border flex items-center justify-center gap-1 transition-all ${
-                  monthlyTab === 'weather'
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-                    : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
-                }`}
-              >
             {/* ALT SEKME: HAVA DURUMU / PUANTAJ */}
             <div className="grid grid-cols-2 gap-2">
               <button
