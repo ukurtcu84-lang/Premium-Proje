@@ -7,7 +7,8 @@ import {
   Save, Lock, Plus, Trash2, CheckCircle2, FileDown,
   ChevronLeft, ChevronRight, RotateCcw, AlertTriangle,
   HardHat, Zap, Wrench, Image as ImageIcon, X,
-  BarChart3, Loader2, Maximize2, Thermometer, Archive
+  BarChart3, Loader2, Maximize2, Thermometer, Archive,
+  Building2, Layers, Check, Edit3
 } from 'lucide-react';
 
 // ==========================================
@@ -96,7 +97,7 @@ const getMonthDays = (monthStr) => {
 };
 
 // ==========================================
-// GENEL YARDIMCILAR (HTML ESCAPE, STORAGE, SICAKLIK, GÖRSEL)
+// GENEL YARDIMCILAR (HTML ESCAPE, STORAGE, SICAKLIK, BETON, GÖRSEL)
 // ==========================================
 
 /**
@@ -121,6 +122,11 @@ const genId = (prefix = 'id') => `${prefix}_${Date.now()}_${Math.random().toStri
  * Karşılaştırmalar için metni normalize eder.
  */
 const normalizeName = (str) => (str || '').trim().toLocaleLowerCase('tr-TR');
+
+/**
+ * Beton sınıfını gruplama için normalize eder (örn: "c30/37 " -> "c30/37").
+ */
+const normalizeConcreteKey = (grade) => (grade || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('tr-TR');
 
 /**
  * localStorage güvenli okuma/yazma yardımcıları (çevrimdışı mod desteği).
@@ -151,7 +157,6 @@ const writeLocal = (key, value) => {
 const sanitizeTemperature = (raw) => {
   if (raw === null || raw === undefined) return '';
   let val = String(raw).replace(',', '.');
-  // Yalnızca baştaki '-' işaretine, rakamlara ve tek bir '.' karakterine izin ver
   const isNegative = val.startsWith('-');
   val = val.replace(/[^0-9.]/g, '');
   const dotIdx = val.indexOf('.');
@@ -171,6 +176,69 @@ const parseTemperature = (temp) => {
 };
 
 /**
+ * Pozitif ondalık metraj / beton miktarı girdisini temizler (virgül veya nokta destekler).
+ */
+const sanitizeVolume = (raw) => {
+  if (raw === null || raw === undefined) return '';
+  let val = String(raw).replace(',', '.').replace(/[^0-9.]/g, '');
+  const dotIdx = val.indexOf('.');
+  if (dotIdx !== -1) {
+    val = val.slice(0, dotIdx + 1) + val.slice(dotIdx + 1).replace(/\./g, '');
+  }
+  return val;
+};
+
+/**
+ * Beton hacim metnini güvenli sayıya dönüştürür (geçersizse 0 döner).
+ */
+const parseVolume = (val) => {
+  if (val === '' || val === null || val === undefined) return 0;
+  const num = parseFloat(String(val).replace(',', '.'));
+  return Number.isFinite(num) && num > 0 ? num : 0;
+};
+
+/**
+ * Beton hacmini Türkçe formatında yuvarlayarak gösterir (kayan nokta hatalarını önler).
+ */
+const formatVolume = (val) => {
+  const num = Number.isFinite(val) ? Math.round(val * 100) / 100 : 0;
+  return num.toLocaleString('tr-TR', { maximumFractionDigits: 2 });
+};
+
+/**
+ * Bir rapor kaydındaki en düşük, en yüksek ve ortalama sıcaklığı (eski tekil kayıtlarla uyumlu) çıkarır.
+ */
+const extractReportTemps = (rep) => {
+  if (!rep) return { minNum: null, maxNum: null, avgNum: null, minStr: '', maxStr: '', isLegacy: false };
+  const minRaw = rep.tempMin;
+  const maxRaw = rep.tempMax;
+  const minNum = parseTemperature(minRaw);
+  const maxNum = parseTemperature(maxRaw);
+
+  if (minNum === null && maxNum === null) {
+    const legacyNum = parseTemperature(rep.temperature);
+    if (legacyNum !== null) {
+      const legacyStr = String(rep.temperature).replace(',', '.');
+      return { minNum: legacyNum, maxNum: legacyNum, avgNum: legacyNum, minStr: legacyStr, maxStr: legacyStr, isLegacy: true };
+    }
+    return { minNum: null, maxNum: null, avgNum: null, minStr: '', maxStr: '', isLegacy: false };
+  }
+
+  const avgNum = (minNum !== null && maxNum !== null)
+    ? (minNum + maxNum) / 2
+    : (minNum !== null ? minNum : maxNum);
+
+  return {
+    minNum,
+    maxNum,
+    avgNum,
+    minStr: minNum !== null ? String(minRaw).replace(',', '.') : '',
+    maxStr: maxNum !== null ? String(maxRaw).replace(',', '.') : '',
+    isLegacy: false
+  };
+};
+
+/**
  * Hava durumu seçenekleri ve ikon/etiket eşlemesi.
  */
 const WEATHER_OPTIONS = [
@@ -187,6 +255,21 @@ const WEATHER_OPTIONS = [
 const getWeatherEmoji = (weather) => {
   return WEATHER_OPTIONS.find(w => w.value === weather)?.short || '☀️';
 };
+
+/**
+ * Standart beton sınıfları (TS EN 206).
+ */
+const CONCRETE_CLASSES = [
+  'C16/20',
+  'C20/25',
+  'C25/30',
+  'C30/37',
+  'C35/45',
+  'C40/50',
+  'C45/55',
+  'C50/60',
+  'Grobeton'
+];
 
 /**
  * Galeriden seçilen fotoğrafı A4 baskıya uygun netlikte sıkıştırır.
@@ -215,7 +298,6 @@ const compressImageFile = (file, maxDimension = 1000, quality = 0.68) => {
           canvas.width = width;
           canvas.height = height;
           const ctx = canvas.getContext('2d');
-          // Saydam PNG'lerde PDF arka planının temiz görünmesi için beyaz taban doldur
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, width, height);
           ctx.drawImage(img, 0, 0, width, height);
@@ -256,7 +338,6 @@ const openPrintWindowWithHtml = (htmlContent, onPopupBlocked) => {
     }
   };
 
-  // Görsellerin tamamen decode olmasını bekle, zaman aşımına karşı güvenlik ekle
   setTimeout(() => {
     try {
       const imgs = Array.from(printWindow.document.images || []);
@@ -293,7 +374,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
 
   // Görünüm sekmeleri
   const [viewMode, setViewMode] = useState('daily'); // 'daily' | 'monthly'
-  const [monthlyTab, setMonthlyTab] = useState('weather'); // 'weather' | 'personnel'
+  const [monthlyTab, setMonthlyTab] = useState('weather'); // 'weather' | 'personnel' | 'concrete'
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthStr());
   const [showAllWeatherDays, setShowAllWeatherDays] = useState(false);
 
@@ -308,7 +389,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
   const [isLoading, setIsLoading] = useState(false);
   const [isUploadingPhotos, setIsUploadingPhotos] = useState(false);
 
-  // Bildirim (Toast) ve Özel Onay Modalı (window.confirm / alert kullanılmaz)
+  // Bildirim (Toast) ve Özel Onay Modalı
   const [toast, setToast] = useState({ message: '', type: 'success' });
   const toastTimerRef = useRef(null);
   const [confirmModal, setConfirmModal] = useState(null);
@@ -316,9 +397,11 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
 
   // Form state'leri (seçili gün)
   const [weather, setWeather] = useState('Güneşli');
-  const [temperature, setTemperature] = useState('');
+  const [tempMin, setTempMin] = useState('');
+  const [tempMax, setTempMax] = useState('');
   const [personnel, setPersonnel] = useState([]);
   const [equipment, setEquipment] = useState([]);
+  const [concrete, setConcrete] = useState([]);
   const [worksCivil, setWorksCivil] = useState('');
   const [worksElectrical, setWorksElectrical] = useState('');
   const [worksMechanical, setWorksMechanical] = useState('');
@@ -329,10 +412,19 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
   // Kalıcı liste (Master) yeni öğe giriş state'leri
   const [newCompanyName, setNewCompanyName] = useState('');
   const [newEquipmentName, setNewEquipmentName] = useState('');
+  const [newEquipmentCompany, setNewEquipmentCompany] = useState('');
+  const [editingEqCompanyId, setEditingEqCompanyId] = useState(null);
+  const [editingEqCompanyValue, setEditingEqCompanyValue] = useState('');
   const [showArchivedPersonnel, setShowArchivedPersonnel] = useState(false);
   const [showArchivedEquipment, setShowArchivedEquipment] = useState(false);
 
-  // Formun kullanıcı tarafından düzenlenip düzenlenmediğini ve hangi gün için yüklendiğini takip eder
+  // Günlük beton yeni kayıt giriş state'leri
+  const [newConcreteGrade, setNewConcreteGrade] = useState('C30/37');
+  const [customConcreteGrade, setCustomConcreteGrade] = useState('');
+  const [newConcreteVolume, setNewConcreteVolume] = useState('');
+  const [newConcreteLocation, setNewConcreteLocation] = useState('');
+
+  // Form kirli/başlatıldı takibi
   const initializedKeyRef = useRef('');
   const isDirtyRef = useRef(false);
   const photoInputRef = useRef(null);
@@ -424,7 +516,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
     return () => unsub();
   }, [projectId, useLocal, appId, db, user, lsConfigKey]);
 
-  // 3. Seçili günün fotoğraflarını dinle (ayrı koleksiyon -> 1MB Firestore sınırına takılmaz)
+  // 3. Seçili günün fotoğraflarını dinle
   useEffect(() => {
     if (!projectId || !selectedDate || !currentReportKey) return;
 
@@ -455,17 +547,16 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
   // SEÇİLİ TARİHE GÖRE FORMU DOLDURMA & OTOMATİK LİSTE SENKRONİZASYONU
   // ==========================================
 
-  // Tarih veya proje değiştiğinde kirli (dirty) bayrağını sıfırla
   useEffect(() => {
     initializedKeyRef.current = '';
     isDirtyRef.current = false;
+    setEditingEqCompanyId(null);
   }, [projectId, selectedDate]);
 
   useEffect(() => {
     if (!projectId || !reportsLoaded || !configLoaded) return;
 
     const formKey = `${projectId}_${selectedDate}`;
-    // Kullanıcı aktif olarak bu gün üzerinde düzenleme yapıyorsa snapshot güncellemelerinin üstüne yazma
     if (initializedKeyRef.current === formKey && isDirtyRef.current) return;
 
     const currentReport = reports.find(r => r.date === selectedDate);
@@ -475,13 +566,13 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
     if (currentReport) {
       const closed = Boolean(currentReport.isClosed);
       setWeather(currentReport.weather || 'Güneşli');
-      setTemperature(
-        currentReport.temperature !== undefined && currentReport.temperature !== null
-          ? String(currentReport.temperature)
-          : ''
-      );
 
-      // Puantaj satırlarını yükle; gün kapalı değilse sonradan eklenen aktif firmaları otomatik dahil et
+      // En düşük / en yüksek sıcaklık (eski tek temperature kaydıyla uyumlu)
+      const temps = extractReportTemps(currentReport);
+      setTempMin(temps.minStr);
+      setTempMax(temps.maxStr);
+
+      // Puantaj satırlarını yükle
       const savedPersonnel = (currentReport.personnel || []).map(p => ({
         id: p.id || genId('p'),
         masterId: p.masterId || null,
@@ -506,26 +597,37 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
       }
       setPersonnel(savedPersonnel);
 
-      // Makine satırlarını yükle (eski kayıtlarda status yoksa 'active' kabul et)
-      const savedEquipment = (currentReport.equipment || []).map(e => ({
-        id: e.id || genId('e'),
-        masterId: e.masterId || null,
-        name: e.name || '',
-        count: e.count !== undefined && e.count !== null && e.count !== '' ? String(e.count) : '1',
-        status: e.status || 'active',
-        faultNote: e.faultNote || ''
-      }));
+      // Makine satırlarını yükle (firma bilgisi ve durum dahil)
+      const savedEquipment = (currentReport.equipment || []).map(e => {
+        const masterMatch = activeEquipmentMaster.find(
+          m => (e.masterId && m.id === e.masterId) || normalizeName(m.name) === normalizeName(e.name)
+        );
+        return {
+          id: e.id || genId('e'),
+          masterId: e.masterId || masterMatch?.id || null,
+          name: e.name || '',
+          company: e.company !== undefined && e.company !== '' ? e.company : (masterMatch?.company || ''),
+          count: e.count !== undefined && e.count !== null && e.count !== '' ? String(e.count) : '1',
+          status: e.status || 'active',
+          faultNote: e.faultNote || ''
+        };
+      });
 
       if (!closed) {
         activeEquipmentMaster.forEach(masterItem => {
-          const exists = savedEquipment.some(
-            e => (e.masterId && e.masterId === masterItem.id) || normalizeName(e.name) === normalizeName(masterItem.name)
-          );
+          const exists = savedEquipment.some(e => {
+            if (e.masterId && e.masterId === masterItem.id) return true;
+            return (
+              normalizeName(e.name) === normalizeName(masterItem.name) &&
+              normalizeName(e.company) === normalizeName(masterItem.company)
+            );
+          });
           if (!exists) {
             savedEquipment.push({
               id: genId('e'),
               masterId: masterItem.id,
               name: masterItem.name,
+              company: masterItem.company || '',
               count: '1',
               status: 'active',
               faultNote: ''
@@ -535,7 +637,18 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
       }
       setEquipment(savedEquipment);
 
-      // Disiplin bazlı imalatlar (eski tekil 'notes' alanı varsa genel notlara aktar)
+      // Günlük dökülen beton kayıtlarını yükle
+      const savedConcrete = Array.isArray(currentReport.concrete)
+        ? currentReport.concrete.map(c => ({
+            id: c.id || genId('conc'),
+            grade: c.grade || 'C30/37',
+            volume: c.volume !== undefined && c.volume !== null ? String(c.volume) : '',
+            location: c.location || ''
+          }))
+        : [];
+      setConcrete(savedConcrete);
+
+      // Disiplin bazlı imalatlar
       setWorksCivil(currentReport.worksCivil || '');
       setWorksElectrical(currentReport.worksElectrical || '');
       setWorksMechanical(currentReport.worksMechanical || '');
@@ -546,9 +659,9 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
       );
       setIsClosed(closed);
     } else {
-      // Kayıtlı rapor olmayan yeni gün: kalıcı aktif firma ve makineleri otomatik getir
       setWeather('Güneşli');
-      setTemperature('');
+      setTempMin('');
+      setTempMax('');
       setPersonnel(
         activePersonnelMaster.map(m => ({
           id: genId('p'),
@@ -562,11 +675,13 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
           id: genId('e'),
           masterId: m.id,
           name: m.name,
+          company: m.company || '',
           count: '1',
           status: 'active',
           faultNote: ''
         }))
       );
+      setConcrete([]);
       setWorksCivil('');
       setWorksElectrical('');
       setWorksMechanical('');
@@ -613,7 +728,6 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
         showToast('Bu firma/ekip zaten aktif listede bulunuyor.', 'warning');
         return;
       }
-      // Daha önce arşivlenmişse tekrar aktifleştir
       targetItem = { ...existing, company: trimmed, active: true };
       nextMaster = masterConfig.personnelMaster.map(m => m.id === existing.id ? targetItem : m);
     } else {
@@ -646,9 +760,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
       onConfirm: async () => {
         setConfirmModal(null);
         isDirtyRef.current = true;
-        // Geçerli açık günün satırlarından çıkar
         setPersonnel(prev => prev.filter(p => p.id !== row.id));
-        // Master listeden soft-delete (active: false) yap
         const nextMaster = masterConfig.personnelMaster.map(m => {
           if ((row.masterId && m.id === row.masterId) || normalizeName(m.company) === normalizeName(row.company)) {
             return { ...m, active: false, removedAt: Date.now() };
@@ -678,47 +790,107 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
     }
   };
 
-  // --- Makine / Ekipman Master İşlemleri ---
+  // --- Makine / Ekipman Master İşlemleri (Firma Bilgisi Dahil) ---
   const handleAddMasterEquipment = async () => {
-    const trimmed = newEquipmentName.trim();
-    if (!trimmed) return;
+    const trimmedName = newEquipmentName.trim();
+    const trimmedCompany = newEquipmentCompany.trim();
+    if (!trimmedName) return;
     if (isClosed) return showToast('Günü kapatılmış rapor değiştirilemez.', 'warning');
 
-    const existing = masterConfig.equipmentMaster.find(m => normalizeName(m.name) === normalizeName(trimmed));
+    // Aynı makine adı farklı firmalara ait olabileceği için (ad + firma) bazında kontrol yapılır
+    const existing = masterConfig.equipmentMaster.find(
+      m => normalizeName(m.name) === normalizeName(trimmedName) &&
+           normalizeName(m.company) === normalizeName(trimmedCompany)
+    );
     let targetItem;
     let nextMaster;
 
     if (existing) {
       if (existing.active !== false) {
-        showToast('Bu makine/ekipman zaten aktif listede bulunuyor.', 'warning');
+        showToast('Bu makine/ekipman (aynı firma için) zaten aktif listede bulunuyor.', 'warning');
         return;
       }
-      targetItem = { ...existing, name: trimmed, active: true };
+      targetItem = { ...existing, name: trimmedName, company: trimmedCompany, active: true };
       nextMaster = masterConfig.equipmentMaster.map(m => m.id === existing.id ? targetItem : m);
     } else {
-      targetItem = { id: genId('em'), name: trimmed, active: true, createdAt: Date.now() };
+      targetItem = {
+        id: genId('em'),
+        name: trimmedName,
+        company: trimmedCompany,
+        active: true,
+        createdAt: Date.now()
+      };
       nextMaster = [...masterConfig.equipmentMaster, targetItem];
     }
 
     const ok = await persistMasterConfig({ ...masterConfig, equipmentMaster: nextMaster });
     if (ok) {
       setNewEquipmentName('');
+      setNewEquipmentCompany('');
       isDirtyRef.current = true;
       setEquipment(prev => {
-        if (prev.some(e => (e.masterId && e.masterId === targetItem.id) || normalizeName(e.name) === normalizeName(targetItem.name))) {
+        if (prev.some(e =>
+          (e.masterId && e.masterId === targetItem.id) ||
+          (normalizeName(e.name) === normalizeName(targetItem.name) &&
+           normalizeName(e.company) === normalizeName(targetItem.company))
+        )) {
           return prev;
         }
-        return [...prev, { id: genId('e'), masterId: targetItem.id, name: targetItem.name, count: '1', status: 'active', faultNote: '' }];
+        return [
+          ...prev,
+          {
+            id: genId('e'),
+            masterId: targetItem.id,
+            name: targetItem.name,
+            company: targetItem.company || '',
+            count: '1',
+            status: 'active',
+            faultNote: ''
+          }
+        ];
       });
-      showToast(`"${trimmed}" eklendi. Artık her gün otomatik listelenecek.`);
+      showToast(`"${trimmedName}" eklendi. Artık her gün otomatik listelenecek.`);
     }
+  };
+
+  /**
+   * Mevcut bir makinenin ait olduğu firma bilgisini satır içinden günceller
+   * (hem seçili günün satırında hem de kalıcı listede güncellenir).
+   */
+  const saveEquipmentCompany = async (row) => {
+    if (isClosed) return;
+    const nextCompany = editingEqCompanyValue.trim();
+    isDirtyRef.current = true;
+    setEquipment(prev => prev.map(e => e.id === row.id ? { ...e, company: nextCompany } : e));
+    setEditingEqCompanyId(null);
+    setEditingEqCompanyValue('');
+
+    const hasMasterMatch = masterConfig.equipmentMaster.some(
+      m => (row.masterId && m.id === row.masterId) ||
+           (normalizeName(m.name) === normalizeName(row.name) &&
+            normalizeName(m.company) === normalizeName(row.company))
+    );
+
+    if (hasMasterMatch) {
+      const nextMaster = masterConfig.equipmentMaster.map(m => {
+        if ((row.masterId && m.id === row.masterId) ||
+            (normalizeName(m.name) === normalizeName(row.name) &&
+             normalizeName(m.company) === normalizeName(row.company))) {
+          return { ...m, company: nextCompany };
+        }
+        return m;
+      });
+      await persistMasterConfig({ ...masterConfig, equipmentMaster: nextMaster });
+    }
+    showToast('Firma bilgisi güncellendi.', 'info');
   };
 
   const requestRemoveEquipment = (row) => {
     if (isClosed) return;
+    const desc = row.company ? `${row.name} (${row.company})` : row.name;
     setConfirmModal({
       title: 'Makine / Ekipmanı Kaldır',
-      message: `"${row.name}" kalıcı listeden kaldırılsın mı? Geçmiş raporlar korunur; yeni günlerde otomatik gelmez.`,
+      message: `"${desc}" kalıcı listeden kaldırılsın mı? Geçmiş raporlar korunur; yeni günlerde otomatik gelmez.`,
       confirmLabel: 'Evet, Kaldır',
       cancelLabel: 'Vazgeç',
       tone: 'danger',
@@ -727,13 +899,15 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
         isDirtyRef.current = true;
         setEquipment(prev => prev.filter(e => e.id !== row.id));
         const nextMaster = masterConfig.equipmentMaster.map(m => {
-          if ((row.masterId && m.id === row.masterId) || normalizeName(m.name) === normalizeName(row.name)) {
+          if ((row.masterId && m.id === row.masterId) ||
+              (normalizeName(m.name) === normalizeName(row.name) &&
+               normalizeName(m.company) === normalizeName(row.company))) {
             return { ...m, active: false, removedAt: Date.now() };
           }
           return m;
         });
         await persistMasterConfig({ ...masterConfig, equipmentMaster: nextMaster });
-        showToast(`"${row.name}" aktif listeden kaldırıldı.`, 'info');
+        showToast(`"${desc}" aktif listeden kaldırıldı.`, 'info');
       }
     });
   };
@@ -746,10 +920,25 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
     if (ok && !isClosed) {
       isDirtyRef.current = true;
       setEquipment(prev => {
-        if (prev.some(e => (e.masterId && e.masterId === masterItem.id) || normalizeName(e.name) === normalizeName(masterItem.name))) {
+        if (prev.some(e =>
+          (e.masterId && e.masterId === masterItem.id) ||
+          (normalizeName(e.name) === normalizeName(masterItem.name) &&
+           normalizeName(e.company) === normalizeName(masterItem.company))
+        )) {
           return prev;
         }
-        return [...prev, { id: genId('e'), masterId: masterItem.id, name: masterItem.name, count: '1', status: 'active', faultNote: '' }];
+        return [
+          ...prev,
+          {
+            id: genId('e'),
+            masterId: masterItem.id,
+            name: masterItem.name,
+            company: masterItem.company || '',
+            count: '1',
+            status: 'active',
+            faultNote: ''
+          }
+        ];
       });
       showToast(`"${masterItem.name}" tekrar aktif edildi.`);
     }
@@ -759,10 +948,10 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
   // GÜNLÜK SATIR GÜNCELLEME İŞLEMLERİ
   // ==========================================
 
-  const toggleTemperatureSign = () => {
+  const toggleTempSign = (setter) => {
     if (isClosed) return;
     isDirtyRef.current = true;
-    setTemperature(prev => {
+    setter(prev => {
       if (!prev) return '-';
       if (prev === '-') return '';
       return prev.startsWith('-') ? prev.slice(1) : `-${prev}`;
@@ -785,6 +974,40 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
     }));
   };
 
+  // --- Günlük Beton Satır İşlemleri ---
+  const handleAddConcreteRow = () => {
+    if (isClosed) return showToast('Günü kapatılmış rapor değiştirilemez.', 'warning');
+    const grade = (newConcreteGrade === 'OTHER' ? customConcreteGrade : newConcreteGrade).trim();
+    if (!grade) {
+      showToast('Lütfen beton sınıfını seçin veya yazın.', 'warning');
+      return;
+    }
+    const volNum = parseVolume(newConcreteVolume);
+    if (volNum <= 0) {
+      showToast('Lütfen 0\'dan büyük geçerli bir beton miktarı (m³) girin.', 'warning');
+      return;
+    }
+
+    isDirtyRef.current = true;
+    const nextRow = {
+      id: genId('conc'),
+      grade,
+      volume: String(Math.round(volNum * 100) / 100),
+      location: newConcreteLocation.trim()
+    };
+    setConcrete(prev => [...prev, nextRow]);
+    setNewConcreteVolume('');
+    setNewConcreteLocation('');
+    if (newConcreteGrade === 'OTHER') setCustomConcreteGrade('');
+    showToast(`${grade} (${formatVolume(volNum)} m³) eklendi. Raporu kaydetmeyi unutmayın.`);
+  };
+
+  const removeConcreteRow = (id) => {
+    if (isClosed) return;
+    isDirtyRef.current = true;
+    setConcrete(prev => prev.filter(c => c.id !== id));
+  };
+
   // ==========================================
   // RAPOR KAYDETME & GÜNÜ KAPATMA
   // ==========================================
@@ -796,11 +1019,32 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
     }
     if (!projectId) return;
 
+    const minNum = parseTemperature(tempMin);
+    const maxNum = parseTemperature(tempMax);
+    if (minNum !== null && maxNum !== null && minNum > maxNum) {
+      showToast(`En düşük sıcaklık (${minNum}°C), en yüksek sıcaklıktan (${maxNum}°C) büyük olamaz.`, 'warning');
+      return;
+    }
+
     setIsLoading(true);
     const reportId = `${projectId}_${selectedDate}`;
-    const cleanedTemp = temperature === '-' ? '' : sanitizeTemperature(temperature);
+    const cleanedMin = tempMin === '-' ? '' : sanitizeTemperature(tempMin);
+    const cleanedMax = tempMax === '-' ? '' : sanitizeTemperature(tempMax);
+    const avgCompat = (minNum !== null && maxNum !== null)
+      ? String(Math.round(((minNum + maxNum) / 2) * 10) / 10)
+      : (cleanedMax || cleanedMin);
 
-    // Geriye dönük uyumluluk için disiplin notlarının özetini notes alanına da yaz
+    const cleanedConcrete = concrete
+      .map(c => ({
+        id: c.id,
+        grade: (c.grade || '').trim(),
+        volume: String(Math.round(parseVolume(c.volume) * 100) / 100),
+        location: (c.location || '').trim()
+      }))
+      .filter(c => c.grade && parseVolume(c.volume) > 0);
+
+    const totalConcToday = cleanedConcrete.reduce((sum, c) => sum + parseVolume(c.volume), 0);
+
     const combinedSummary = [
       worksCivil.trim() && `[İnşaat]\n${worksCivil.trim()}`,
       worksElectrical.trim() && `[Elektrik]\n${worksElectrical.trim()}`,
@@ -813,7 +1057,9 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
       projectId,
       date: selectedDate,
       weather,
-      temperature: cleanedTemp,
+      tempMin: cleanedMin,
+      tempMax: cleanedMax,
+      temperature: avgCompat, // Geriye dönük uyumluluk alanı
       personnel: personnel.map(p => ({
         id: p.id,
         masterId: p.masterId || null,
@@ -824,10 +1070,13 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
         id: e.id,
         masterId: e.masterId || null,
         name: e.name,
+        company: (e.company || '').trim(),
         count: e.count === '' ? '1' : String(Math.max(0, parseInt(e.count, 10) || 0)),
         status: e.status || 'active',
         faultNote: e.status === 'fault' ? (e.faultNote || '') : ''
       })),
+      concrete: cleanedConcrete,
+      totalConcreteVolume: Math.round(totalConcToday * 100) / 100,
       worksCivil,
       worksElectrical,
       worksMechanical,
@@ -888,7 +1137,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
 
   const handlePhotoUpload = async (event) => {
     const files = Array.from(event.target.files || []);
-    event.target.value = ''; // Aynı dosyayı tekrar seçebilmek için sıfırla
+    event.target.value = '';
     if (!files.length || isClosed || !projectId) return;
 
     const imageFiles = files.filter(f => f.type.startsWith('image/'));
@@ -987,7 +1236,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
   };
 
   // ==========================================
-  // ÖZET HESAPLAMALAR (GÜNLÜK VE AYLIK)
+  // ÖZET HESAPLAMALAR (GÜNLÜK, AYLIK VE KÜMÜLATİF)
   // ==========================================
 
   const totalPersonnel = useMemo(
@@ -1008,6 +1257,57 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
     return { active, fault, idle };
   }, [equipment]);
 
+  // Firma otomatik tamamlama önerileri (puantaj firmaları + makine firmaları)
+  const companySuggestions = useMemo(() => {
+    const map = new Map();
+    const push = (raw) => {
+      const clean = (raw || '').trim();
+      if (!clean) return;
+      const key = normalizeName(clean);
+      if (!map.has(key)) map.set(key, clean);
+    };
+    (masterConfig.personnelMaster || []).forEach(m => push(m.company));
+    (masterConfig.equipmentMaster || []).forEach(m => push(m.company));
+    personnel.forEach(p => push(p.company));
+    equipment.forEach(e => push(e.company));
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'tr'));
+  }, [masterConfig, personnel, equipment]);
+
+  // Günlük beton toplamı ve sınıf bazlı dağılım (canlı form)
+  const dailyConcreteSummary = useMemo(() => {
+    const byClass = new Map();
+    let total = 0;
+    concrete.forEach(c => {
+      const vol = parseVolume(c.volume);
+      if (vol <= 0) return;
+      const key = normalizeConcreteKey(c.grade);
+      const label = c.grade.trim();
+      if (!byClass.has(key)) byClass.set(key, { key, label, volume: 0 });
+      byClass.get(key).volume += vol;
+      total += vol;
+    });
+
+    // Canlı aylık ve proje toplamı (seçili gün için kaydedilmiş veri yerine canlı state kullanılır)
+    const activeMonth = selectedDate.slice(0, 7);
+    let liveMonthTotal = total;
+    let liveProjectTotal = total;
+    reports.forEach(r => {
+      if (r.date === selectedDate || !Array.isArray(r.concrete)) return;
+      const repVol = r.concrete.reduce((sum, c) => sum + parseVolume(c.volume), 0);
+      liveProjectTotal += repVol;
+      if (r.date && r.date.startsWith(activeMonth)) {
+        liveMonthTotal += repVol;
+      }
+    });
+
+    return {
+      total,
+      byClass: Array.from(byClass.values()),
+      liveMonthTotal,
+      liveProjectTotal
+    };
+  }, [concrete, reports, selectedDate]);
+
   const archivedPersonnelList = useMemo(
     () => (masterConfig.personnelMaster || []).filter(m => m.active === false),
     [masterConfig.personnelMaster]
@@ -1023,8 +1323,8 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
     [archivedPersonnelList]
   );
 
-  const archivedEquipmentNames = useMemo(
-    () => new Set(archivedEquipmentList.map(m => normalizeName(m.name))),
+  const archivedEquipmentKeys = useMemo(
+    () => new Set(archivedEquipmentList.map(m => `${normalizeName(m.name)}||${normalizeName(m.company)}`)),
     [archivedEquipmentList]
   );
 
@@ -1041,36 +1341,49 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
     return map;
   }, [reports, selectedMonth]);
 
-  // Aylık Hava Durumu İstatistikleri
+  // Aylık Hava Durumu İstatistikleri (En Düşük / En Yüksek destekli)
   const monthlyWeatherData = useMemo(() => {
     const rows = monthDays.map(d => {
       const rep = monthReportsMap[d.dateStr];
-      const tempNum = rep ? parseTemperature(rep.temperature) : null;
+      const temps = extractReportTemps(rep);
       return {
         ...d,
         hasReport: Boolean(rep),
         weather: rep?.weather || '',
-        temperatureStr: rep?.temperature !== undefined && rep?.temperature !== null ? String(rep.temperature) : '',
-        tempNum,
+        minStr: temps.minStr,
+        maxStr: temps.maxStr,
+        minNum: temps.minNum,
+        maxNum: temps.maxNum,
+        avgNum: temps.avgNum,
+        isLegacy: temps.isLegacy,
         isClosed: Boolean(rep?.isClosed)
       };
     });
 
     const recorded = rows.filter(r => r.hasReport);
-    const temps = recorded.map(r => r.tempNum).filter(v => v !== null);
-    const avgTemp = temps.length > 0 ? (temps.reduce((a, b) => a + b, 0) / temps.length) : null;
-    const minTemp = temps.length > 0 ? Math.min(...temps) : null;
-    const maxTemp = temps.length > 0 ? Math.max(...temps) : null;
+    const avgs = recorded.map(r => r.avgNum).filter(v => v !== null);
+    const mins = recorded.map(r => r.minNum).filter(v => v !== null);
+    const maxs = recorded.map(r => r.maxNum).filter(v => v !== null);
+
+    const avgTemp = avgs.length > 0 ? (avgs.reduce((a, b) => a + b, 0) / avgs.length) : null;
+    const avgMinTemp = mins.length > 0 ? (mins.reduce((a, b) => a + b, 0) / mins.length) : null;
+    const avgMaxTemp = maxs.length > 0 ? (maxs.reduce((a, b) => a + b, 0) / maxs.length) : null;
+    const lowestTemp = mins.length > 0 ? Math.min(...mins) : null;
+    const highestTemp = maxs.length > 0 ? Math.max(...maxs) : null;
     const rainyDays = recorded.filter(r => r.weather === 'Yağmurlu' || r.weather === 'Fırtınalı').length;
     const snowyDays = recorded.filter(r => r.weather === 'Karlı').length;
-    const freezingDays = temps.filter(v => v <= 0).length;
+    const freezingDays = recorded.filter(r =>
+      (r.minNum !== null && r.minNum <= 0) || (r.minNum === null && r.maxNum !== null && r.maxNum <= 0)
+    ).length;
 
     return {
       rows,
       recordedCount: recorded.length,
       avgTemp,
-      minTemp,
-      maxTemp,
+      avgMinTemp,
+      avgMaxTemp,
+      lowestTemp,
+      highestTemp,
       rainyDays,
       snowyDays,
       freezingDays
@@ -1079,9 +1392,8 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
 
   // Aylık Puantaj Matrisi
   const monthlyPersonnelData = useMemo(() => {
-    const companyMap = new Map(); // normalizedName -> { label, byDate: { [dateStr]: count }, total, daysWorked }
+    const companyMap = new Map();
 
-    // Ay içindeki tüm raporlarda geçen firmaları topla
     monthDays.forEach(d => {
       const rep = monthReportsMap[d.dateStr];
       if (!rep || !Array.isArray(rep.personnel)) return;
@@ -1105,7 +1417,6 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
       });
     });
 
-    // Aktif master firmalar o ayda henüz girilmemişse de matriste yer alabilsin
     (masterConfig.personnelMaster || [])
       .filter(m => m.active !== false)
       .forEach(m => {
@@ -1122,7 +1433,6 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
         }
       });
 
-    // Her firma ve her gün için toplamları hesapla
     const dailyTotals = {};
     let grandTotal = 0;
     let peakDay = null;
@@ -1142,7 +1452,6 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
       return { ...entry, total, daysWorked };
     });
 
-    // Sıralama: toplam adam-güne göre azalan
     companies.sort((a, b) => b.total - a.total || a.label.localeCompare(b.label, 'tr'));
 
     let workedDaysCount = 0;
@@ -1168,6 +1477,77 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
     };
   }, [monthDays, monthReportsMap, masterConfig.personnelMaster, archivedCompanyNames]);
 
+  // Aylık & Proje Toplamı (Kümülatif) Beton Verileri
+  const monthlyConcreteData = useMemo(() => {
+    const classMap = new Map();
+    const monthlyDailyList = [];
+    let monthlyTotal = 0;
+    let grandTotalAll = 0;
+    const monthlyPourDates = new Set();
+
+    // Tarihe göre sıralı raporlar
+    const sortedReports = [...reports].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+
+    sortedReports.forEach(rep => {
+      if (!Array.isArray(rep.concrete) || rep.concrete.length === 0) return;
+      const inSelectedMonth = Boolean(rep.date && rep.date.startsWith(selectedMonth));
+      const dayItems = [];
+      let dayTotal = 0;
+
+      rep.concrete.forEach(item => {
+        const vol = parseVolume(item.volume);
+        if (vol <= 0) return;
+        const label = (item.grade || 'Belirtilmedi').trim();
+        const key = normalizeConcreteKey(label);
+
+        if (!classMap.has(key)) {
+          classMap.set(key, { key, label, monthly: 0, total: 0 });
+        }
+        const entry = classMap.get(key);
+        entry.total += vol;
+        grandTotalAll += vol;
+
+        if (inSelectedMonth) {
+          entry.monthly += vol;
+          monthlyTotal += vol;
+          dayTotal += vol;
+          monthlyPourDates.add(rep.date);
+          dayItems.push({
+            id: item.id || genId('mc'),
+            grade: label,
+            volume: vol,
+            location: item.location || ''
+          });
+        }
+      });
+
+      if (inSelectedMonth && dayItems.length > 0) {
+        monthlyDailyList.push({
+          date: rep.date,
+          items: dayItems,
+          dayTotal
+        });
+      }
+    });
+
+    const classes = Array.from(classMap.values()).map(c => ({
+      ...c,
+      otherMonths: Math.max(0, c.total - c.monthly),
+      sharePercent: grandTotalAll > 0 ? Math.round((c.total / grandTotalAll) * 1000) / 10 : 0
+    }));
+
+    // Önce kümülatif toplama göre azalan sırala
+    classes.sort((a, b) => b.total - a.total || a.label.localeCompare(b.label, 'tr'));
+
+    return {
+      classes,
+      monthlyTotal,
+      grandTotalAll,
+      monthlyPourDays: monthlyPourDates.size,
+      monthlyDailyList
+    };
+  }, [reports, selectedMonth]);
+
   // ==========================================
   // PDF MOTORU 1: GÜNLÜK ŞANTİYE RAPORU (4 FOTO / A4 SAYFA)
   // ==========================================
@@ -1179,10 +1559,10 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
       photoChunks.push(photos.slice(i, i + 4));
     }
 
-    const tempNum = parseTemperature(temperature);
-    const tempDisplay = tempNum !== null
-      ? `${String(temperature).replace(',', '.')} °C`
-      : 'Belirtilmedi';
+    const minNum = parseTemperature(tempMin);
+    const maxNum = parseTemperature(tempMax);
+    const minText = minNum !== null ? `${String(tempMin).replace(',', '.')} °C` : '-';
+    const maxText = maxNum !== null ? `${String(tempMax).replace(',', '.')} °C` : '-';
 
     const equipmentStatusLabel = (status) => {
       if (status === 'fault') return '<span class="badge-fault">Arızalı</span>';
@@ -1235,38 +1615,41 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
           * { box-sizing: border-box; }
           body { font-family: Arial, Helvetica, sans-serif; color: #1e293b; line-height: 1.45; margin: 0; padding: 0; }
           .report-page { padding: 4mm 2mm; }
-          .header { text-align: center; border-bottom: 3px solid #1d4ed8; padding-bottom: 10px; margin-bottom: 16px; }
+          .header { text-align: center; border-bottom: 3px solid #1d4ed8; padding-bottom: 10px; margin-bottom: 14px; }
           .header h1 { margin: 0; color: #1e3a8a; font-size: 20px; text-transform: uppercase; letter-spacing: 0.4px; }
           .header p { margin: 4px 0 0 0; color: #64748b; font-size: 12px; font-weight: bold; letter-spacing: 1px; }
 
-          .info-table { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
-          .info-table td { padding: 7px 10px; border: 1px solid #cbd5e1; font-size: 12px; }
+          .info-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+          .info-table td { padding: 6px 10px; border: 1px solid #cbd5e1; font-size: 11.5px; }
           .bg-light { background-color: #f8fafc; color: #334155; }
           .temp-neg { color: #1d4ed8; font-weight: bold; }
 
-          .section-title { font-size: 13px; font-weight: bold; color: #1e40af; border-bottom: 2px solid #cbd5e1; margin: 18px 0 8px 0; padding-bottom: 4px; text-transform: uppercase; }
+          .section-title { font-size: 12.5px; font-weight: bold; color: #1e40af; border-bottom: 2px solid #cbd5e1; margin: 16px 0 7px 0; padding-bottom: 3px; text-transform: uppercase; }
 
-          .data-table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
-          .data-table th, .data-table td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; font-size: 11.5px; vertical-align: top; }
-          .data-table th { background-color: #f1f5f9; color: #334155; font-weight: bold; text-transform: uppercase; font-size: 10.5px; }
+          .data-table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+          .data-table th, .data-table td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; font-size: 11px; vertical-align: top; }
+          .data-table th { background-color: #f1f5f9; color: #334155; font-weight: bold; text-transform: uppercase; font-size: 10px; }
           .center { text-align: center !important; }
+          .right { text-align: right !important; }
           .totals td { font-weight: bold; background-color: #e2e8f0; }
 
-          .badge-active { display: inline-block; background: #dcfce7; color: #166534; padding: 2px 8px; border-radius: 99px; font-weight: bold; font-size: 10px; }
-          .badge-fault { display: inline-block; background: #fee2e2; color: #991b1b; padding: 2px 8px; border-radius: 99px; font-weight: bold; font-size: 10px; }
-          .badge-idle { display: inline-block; background: #f1f5f9; color: #475569; padding: 2px 8px; border-radius: 99px; font-weight: bold; font-size: 10px; }
+          .badge-active { display: inline-block; background: #dcfce7; color: #166534; padding: 2px 7px; border-radius: 99px; font-weight: bold; font-size: 9.5px; }
+          .badge-fault { display: inline-block; background: #fee2e2; color: #991b1b; padding: 2px 7px; border-radius: 99px; font-weight: bold; font-size: 9.5px; }
+          .badge-idle { display: inline-block; background: #f1f5f9; color: #475569; padding: 2px 7px; border-radius: 99px; font-weight: bold; font-size: 9.5px; }
 
-          .discipline-grid { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-          .discipline-grid th { width: 140px; background: #f8fafc; border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; font-size: 11px; text-transform: uppercase; vertical-align: top; }
-          .discipline-grid td { border: 1px solid #cbd5e1; padding: 8px 10px; font-size: 11.5px; white-space: pre-wrap; min-height: 36px; }
+          .discipline-grid { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+          .discipline-grid th { width: 135px; background: #f8fafc; border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; font-size: 10.5px; text-transform: uppercase; vertical-align: top; }
+          .discipline-grid td { border: 1px solid #cbd5e1; padding: 7px 9px; font-size: 11px; white-space: pre-wrap; min-height: 30px; }
           .d-civil { color: #1d4ed8; border-left: 4px solid #2563eb !important; }
           .d-elec { color: #b45309; border-left: 4px solid #f59e0b !important; }
           .d-mech { color: #0f766e; border-left: 4px solid #14b8a6 !important; }
           .d-gen { color: #334155; border-left: 4px solid #64748b !important; }
 
-          .footer { margin-top: 38px; display: flex; justify-content: space-between; page-break-inside: avoid; break-inside: avoid; }
+          .concrete-note { font-size: 10px; color: #475569; margin: -6px 0 12px 0; }
+
+          .footer { margin-top: 32px; display: flex; justify-content: space-between; page-break-inside: avoid; break-inside: avoid; }
           .signature-box { width: 200px; text-align: center; }
-          .signature-line { border-top: 1px solid #0f172a; margin-top: 42px; padding-top: 6px; font-size: 12px; font-weight: bold; }
+          .signature-line { border-top: 1px solid #0f172a; margin-top: 40px; padding-top: 6px; font-size: 11.5px; font-weight: bold; }
 
           /* A4 SAYFASINA TAM 4 FOTOĞRAF SIĞACAK DÜZEN (2x2 GRID) */
           .photo-page {
@@ -1363,8 +1746,12 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
             <tr>
               <td class="bg-light"><strong>Hava Durumu:</strong></td>
               <td>${getWeatherEmoji(weather)} ${escapeHtml(weather)}</td>
-              <td class="bg-light"><strong>Sıcaklık:</strong></td>
-              <td class="${tempNum !== null && tempNum < 0 ? 'temp-neg' : ''}">${escapeHtml(tempDisplay)}</td>
+              <td class="bg-light"><strong>En Düşük / Yüksek:</strong></td>
+              <td>
+                <span class="${minNum !== null && minNum < 0 ? 'temp-neg' : ''}">${escapeHtml(minText)}</span>
+                &nbsp;/&nbsp;
+                <span class="${maxNum !== null && maxNum < 0 ? 'temp-neg' : ''}">${escapeHtml(maxText)}</span>
+              </td>
             </tr>
           </table>
 
@@ -1390,16 +1777,17 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                 </tr>
               </tbody>
             </table>
-          ` : '<p style="font-size: 11.5px; color: #64748b;">Personel kaydı girilmemiş.</p>'}
+          ` : '<p style="font-size: 11px; color: #64748b;">Personel kaydı girilmemiş.</p>'}
 
           <div class="section-title">2. Makine ve Ekipman Durumu</div>
           ${equipment.length > 0 ? `
             <table class="data-table">
               <thead>
                 <tr>
-                  <th style="width: 34%;">Makine / Ekipman</th>
-                  <th class="center" style="width: 65px;">Adet</th>
-                  <th class="center" style="width: 90px;">Durum</th>
+                  <th style="width: 26%;">Makine / Ekipman</th>
+                  <th style="width: 22%;">Ait Olduğu Firma</th>
+                  <th class="center" style="width: 55px;">Adet</th>
+                  <th class="center" style="width: 80px;">Durum</th>
                   <th>Arıza Bilgisi / Açıklama</th>
                 </tr>
               </thead>
@@ -1407,6 +1795,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                 ${equipment.map(e => `
                   <tr>
                     <td>${escapeHtml(e.name || '-')}</td>
+                    <td>${escapeHtml(e.company || '-')}</td>
                     <td class="center">${escapeHtml(e.count || '1')}</td>
                     <td class="center">${equipmentStatusLabel(e.status)}</td>
                     <td>${e.status === 'fault' ? escapeHtml(e.faultNote || 'Arıza detayı girilmedi.') : '-'}</td>
@@ -1414,9 +1803,40 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                 `).join('')}
               </tbody>
             </table>
-          ` : '<p style="font-size: 11.5px; color: #64748b;">Makine/ekipman kaydı girilmemiş.</p>'}
+          ` : '<p style="font-size: 11px; color: #64748b;">Makine/ekipman kaydı girilmemiş.</p>'}
 
-          <div class="section-title">3. Günün İmalatları (Disiplin Bazında) ve Notlar</div>
+          <div class="section-title">3. Günlük Dökülen Beton</div>
+          ${concrete.length > 0 ? `
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="width: 24%;">Beton Sınıfı</th>
+                  <th>Döküm Yeri / Açıklama</th>
+                  <th class="right" style="width: 110px;">Miktar (m³)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${concrete.map(c => `
+                  <tr>
+                    <td><strong>${escapeHtml(c.grade)}</strong></td>
+                    <td>${escapeHtml(c.location || '-')}</td>
+                    <td class="right">${escapeHtml(formatVolume(parseVolume(c.volume)))} m³</td>
+                  </tr>
+                `).join('')}
+                <tr class="totals">
+                  <td colspan="2">GÜNLÜK TOPLAM DÖKÜLEN BETON</td>
+                  <td class="right">${escapeHtml(formatVolume(dailyConcreteSummary.total))} m³</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="concrete-note">
+              Aylık Kümülatif Toplam: <strong>${escapeHtml(formatVolume(dailyConcreteSummary.liveMonthTotal))} m³</strong>
+              &nbsp;|&nbsp;
+              Proje Genel Toplamı: <strong>${escapeHtml(formatVolume(dailyConcreteSummary.liveProjectTotal))} m³</strong>
+            </p>
+          ` : `<p style="font-size: 11px; color: #64748b;">Bu gün için beton döküm kaydı girilmemiş.${dailyConcreteSummary.liveProjectTotal > 0 ? ` (Proje kümülatif toplamı: ${escapeHtml(formatVolume(dailyConcreteSummary.liveProjectTotal))} m³)` : ''}</p>`}
+
+          <div class="section-title">4. Günün İmalatları (Disiplin Bazında) ve Notlar</div>
           <table class="discipline-grid">
             <tr>
               <th class="d-civil">İnşaat İşleri</th>
@@ -1436,7 +1856,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
             </tr>
           </table>
 
-          ${photos.length > 0 ? `<p style="font-size: 10.5px; color: #475569; margin-top: 8px;"><em>Ek: ${photos.length} adet şantiye fotoğrafı (${photoChunks.length} sayfa, sayfa başına en fazla 4 fotoğraf).</em></p>` : ''}
+          ${photos.length > 0 ? `<p style="font-size: 10.5px; color: #475569; margin-top: 8px;"><em>Ek: ${photos.length} adet şantiye fotoğrafı.</em></p>` : ''}
 
           <div class="footer">
             <div class="signature-box">
@@ -1459,7 +1879,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
   };
 
   // ==========================================
-  // PDF MOTORU 2: AYLIK HAVA DURUMU RAPORU (A4 DİKEY)
+  // PDF MOTORU 2: AYLIK HAVA DURUMU RAPORU (A4 DİKEY - EN DÜŞÜK / YÜKSEK)
   // ==========================================
 
   const handleExportMonthlyWeatherPDF = () => {
@@ -1483,12 +1903,12 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
           .kpi-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 12px; }
           .kpi-box { border: 1px solid #cbd5e1; background: #f8fafc; padding: 6px; text-align: center; border-radius: 5px; }
           .kpi-label { font-size: 8.5px; color: #64748b; text-transform: uppercase; font-weight: bold; margin-bottom: 2px; }
-          .kpi-value { font-size: 13px; color: #0f172a; font-weight: bold; }
+          .kpi-value { font-size: 12.5px; color: #0f172a; font-weight: bold; }
           .blue { color: #1d4ed8; }
 
           table { width: 100%; border-collapse: collapse; }
-          th, td { border: 1px solid #cbd5e1; padding: 4px 7px; font-size: 10px; }
-          th { background: #f1f5f9; color: #334155; text-transform: uppercase; font-size: 9px; }
+          th, td { border: 1px solid #cbd5e1; padding: 4px 6px; font-size: 9.8px; }
+          th { background: #f1f5f9; color: #334155; text-transform: uppercase; font-size: 8.8px; }
           .center { text-align: center; }
           .weekend { background: #f8fafc; }
           .neg { color: #1d4ed8; font-weight: bold; }
@@ -1515,19 +1935,19 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
             <div class="kpi-value">${stats.recordedCount} / ${stats.rows.length}</div>
           </div>
           <div class="kpi-box">
-            <div class="kpi-label">Ort. Sıcaklık</div>
-            <div class="kpi-value">${stats.avgTemp !== null ? `${stats.avgTemp.toFixed(1)} °C` : '-'}</div>
+            <div class="kpi-label">Ort. Min / Max</div>
+            <div class="kpi-value">${stats.avgMinTemp !== null ? `${stats.avgMinTemp.toFixed(1)}°` : '-'} / ${stats.avgMaxTemp !== null ? `${stats.avgMaxTemp.toFixed(1)}°` : '-'}</div>
           </div>
           <div class="kpi-box">
-            <div class="kpi-label">En Düşük / Yüksek</div>
-            <div class="kpi-value">${stats.minTemp !== null ? `${stats.minTemp}° / ${stats.maxTemp}°` : '-'}</div>
+            <div class="kpi-label">Uç Değerler</div>
+            <div class="kpi-value">${stats.lowestTemp !== null ? `${stats.lowestTemp}°` : '-'} / ${stats.highestTemp !== null ? `${stats.highestTemp}°` : '-'}</div>
           </div>
           <div class="kpi-box">
             <div class="kpi-label">Yağışlı / Karlı</div>
             <div class="kpi-value">${stats.rainyDays} / ${stats.snowyDays} gün</div>
           </div>
           <div class="kpi-box">
-            <div class="kpi-label">≤ 0 °C (Soğuk)</div>
+            <div class="kpi-label">≤ 0 °C (Don Riski)</div>
             <div class="kpi-value blue">${stats.freezingDays} gün</div>
           </div>
         </div>
@@ -1535,11 +1955,12 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
         <table>
           <thead>
             <tr>
-              <th style="width: 110px;">Tarih</th>
-              <th class="center" style="width: 70px;">Gün</th>
+              <th style="width: 108px;">Tarih</th>
+              <th class="center" style="width: 55px;">Gün</th>
               <th>Hava Durumu</th>
-              <th class="center" style="width: 90px;">Sıcaklık (°C)</th>
-              <th class="center" style="width: 90px;">Rapor Durumu</th>
+              <th class="center" style="width: 82px;">En Düşük (°C)</th>
+              <th class="center" style="width: 82px;">En Yüksek (°C)</th>
+              <th class="center" style="width: 72px;">Durum</th>
             </tr>
           </thead>
           <tbody>
@@ -1550,8 +1971,11 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                 <td class="${r.hasReport ? '' : 'empty'}">
                   ${r.hasReport ? `${getWeatherEmoji(r.weather)} ${escapeHtml(r.weather)}` : 'Kayıt yok'}
                 </td>
-                <td class="center ${r.tempNum !== null && r.tempNum < 0 ? 'neg' : r.tempNum === null ? 'empty' : ''}">
-                  ${r.tempNum !== null ? `${escapeHtml(r.temperatureStr.replace(',', '.'))} °C` : '-'}
+                <td class="center ${r.minNum !== null && r.minNum < 0 ? 'neg' : r.minNum === null ? 'empty' : ''}">
+                  ${r.minNum !== null ? `${escapeHtml(r.minStr)} °C` : '-'}
+                </td>
+                <td class="center ${r.maxNum !== null && r.maxNum < 0 ? 'neg' : r.maxNum === null ? 'empty' : ''}">
+                  ${r.maxNum !== null ? `${escapeHtml(r.maxStr)} °C` : '-'}
                 </td>
                 <td class="center ${r.hasReport ? '' : 'empty'}">
                   ${r.hasReport ? (r.isClosed ? 'Kapalı' : 'Taslak') : '-'}
@@ -1673,10 +2097,161 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
   };
 
   // ==========================================
+  // PDF MOTORU 4: AYLIK & KÜMÜLATİF BETON RAPORU (A4 DİKEY)
+  // ==========================================
+
+  const handleExportMonthlyConcretePDF = () => {
+    const projectName = escapeHtml(activeProject?.name || 'Proje');
+    const monthTitle = escapeHtml(formatMonthLabel(selectedMonth).toLocaleUpperCase('tr-TR'));
+    const data = monthlyConcreteData;
+
+    const dailyRowsHtml = data.monthlyDailyList.flatMap(dayBlock =>
+      dayBlock.items.map((item, idx) => `
+        <tr>
+          <td>${idx === 0 ? `<strong>${escapeHtml(formatDisplayDate(dayBlock.date))}</strong>` : ''}</td>
+          <td><strong>${escapeHtml(item.grade)}</strong></td>
+          <td>${escapeHtml(item.location || '-')}</td>
+          <td class="right">${escapeHtml(formatVolume(item.volume))} m³</td>
+        </tr>
+      `)
+    ).join('');
+
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html lang="tr">
+      <head>
+        <meta charset="UTF-8" />
+        <title>Beton Raporu - ${escapeHtml(selectedMonth)}</title>
+        <style>
+          * { box-sizing: border-box; }
+          body { font-family: Arial, Helvetica, sans-serif; color: #1e293b; margin: 0; padding: 0; }
+          .header { text-align: center; border-bottom: 3px solid #475569; padding-bottom: 8px; margin-bottom: 14px; }
+          .header h1 { margin: 0; color: #0f172a; font-size: 18px; text-transform: uppercase; }
+          .header p { margin: 3px 0 0 0; color: #475569; font-size: 11px; font-weight: bold; }
+
+          .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+          .kpi-box { border: 1px solid #cbd5e1; background: #f8fafc; padding: 8px; text-align: center; border-radius: 5px; }
+          .kpi-box.highlight { background: #eff6ff; border-color: #93c5fd; }
+          .kpi-label { font-size: 8.5px; color: #64748b; text-transform: uppercase; font-weight: bold; margin-bottom: 3px; }
+          .kpi-value { font-size: 14px; color: #0f172a; font-weight: bold; }
+          .kpi-box.highlight .kpi-value { color: #1e3a8a; }
+
+          .section-title { font-size: 12px; font-weight: bold; color: #0f172a; border-bottom: 2px solid #cbd5e1; margin: 16px 0 7px 0; padding-bottom: 3px; text-transform: uppercase; }
+          table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+          th, td { border: 1px solid #cbd5e1; padding: 6px 8px; font-size: 10.5px; text-align: left; }
+          th { background: #f1f5f9; color: #334155; text-transform: uppercase; font-size: 9.5px; }
+          .right { text-align: right; }
+          .center { text-align: center; }
+          .totals td { background: #e2e8f0; font-weight: bold; color: #0f172a; }
+
+          .footer { margin-top: 32px; display: flex; justify-content: space-between; page-break-inside: avoid; }
+          .sig { width: 190px; text-align: center; border-top: 1px solid #0f172a; margin-top: 34px; padding-top: 5px; font-size: 10.5px; font-weight: bold; }
+
+          @media print {
+            @page { size: A4 portrait; margin: 10mm; }
+            body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <h1>${projectName}</h1>
+          <p>AYLIK VE KÜMÜLATİF BETON DÖKÜM RAPORU — ${monthTitle}</p>
+        </div>
+
+        <div class="kpi-row">
+          <div class="kpi-box">
+            <div class="kpi-label">Seçili Ay Toplamı</div>
+            <div class="kpi-value">${escapeHtml(formatVolume(data.monthlyTotal))} m³</div>
+          </div>
+          <div class="kpi-box">
+            <div class="kpi-label">Döküm Yapılan Gün</div>
+            <div class="kpi-value">${data.monthlyPourDays} gün</div>
+          </div>
+          <div class="kpi-box highlight">
+            <div class="kpi-label">Proje Genel Toplamı</div>
+            <div class="kpi-value">${escapeHtml(formatVolume(data.grandTotalAll))} m³</div>
+          </div>
+          <div class="kpi-box">
+            <div class="kpi-label">Beton Sınıfı Çeşidi</div>
+            <div class="kpi-value">${data.classes.length}</div>
+          </div>
+        </div>
+
+        <div class="section-title">1. Beton Sınıfına Göre Özet (Aylık ve Proje Toplamı)</div>
+        ${data.classes.length > 0 ? `
+          <table>
+            <thead>
+              <tr>
+                <th>Beton Sınıfı</th>
+                <th class="right" style="width: 115px;">Seçili Ay (m³)</th>
+                <th class="right" style="width: 115px;">Diğer Aylar (m³)</th>
+                <th class="right" style="width: 125px;">Proje Toplamı (m³)</th>
+                <th class="center" style="width: 75px;">Pay (%)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${data.classes.map(c => `
+                <tr>
+                  <td><strong>${escapeHtml(c.label)}</strong></td>
+                  <td class="right">${escapeHtml(formatVolume(c.monthly))} m³</td>
+                  <td class="right">${escapeHtml(formatVolume(c.otherMonths))} m³</td>
+                  <td class="right"><strong>${escapeHtml(formatVolume(c.total))} m³</strong></td>
+                  <td class="center">%${c.sharePercent.toLocaleString('tr-TR', { maximumFractionDigits: 1 })}</td>
+                </tr>
+              `).join('')}
+              <tr class="totals">
+                <td>GENEL TOPLAM</td>
+                <td class="right">${escapeHtml(formatVolume(data.monthlyTotal))} m³</td>
+                <td class="right">${escapeHtml(formatVolume(Math.max(0, data.grandTotalAll - data.monthlyTotal)))} m³</td>
+                <td class="right">${escapeHtml(formatVolume(data.grandTotalAll))} m³</td>
+                <td class="center">%100</td>
+              </tr>
+            </tbody>
+          </table>
+        ` : '<p style="font-size:11px;color:#64748b;">Kayıtlı beton döküm verisi bulunamadı.</p>'}
+
+        <div class="section-title">2. ${escapeHtml(formatMonthLabel(selectedMonth))} Ayı Günlük Döküm Dökümü</div>
+        ${data.monthlyDailyList.length > 0 ? `
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 125px;">Tarih</th>
+                <th style="width: 95px;">Beton Sınıfı</th>
+                <th>Döküm Yeri / Açıklama</th>
+                <th class="right" style="width: 100px;">Miktar (m³)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${dailyRowsHtml}
+              <tr class="totals">
+                <td colspan="3">SEÇİLİ AY TOPLAMI</td>
+                <td class="right">${escapeHtml(formatVolume(data.monthlyTotal))} m³</td>
+              </tr>
+            </tbody>
+          </table>
+        ` : '<p style="font-size:11px;color:#64748b;">Seçili ay için günlük beton dökümü kaydedilmemiş.</p>'}
+
+        <div class="footer">
+          <div class="sig">Raporu Hazırlayan<br/><span style="font-weight:normal;font-size:9px;">(Ad, Soyad, İmza)</span></div>
+          <div class="sig">Şantiye Şefi / Yetkili<br/><span style="font-weight:normal;font-size:9px;">(Ad, Soyad, İmza)</span></div>
+        </div>
+      </body>
+      </html>
+    `;
+
+    openPrintWindowWithHtml(htmlContent, () =>
+      showToast('Lütfen tarayıcıda açılır pencere (pop-up) engelleyiciyi kapatın.', 'warning')
+    );
+  };
+
+  // ==========================================
   // RENDER
   // ==========================================
 
-  const tempNumericVal = parseTemperature(temperature);
+  const minTempNumeric = parseTemperature(tempMin);
+  const maxTempNumeric = parseTemperature(tempMax);
+  const hasTempRangeError = minTempNumeric !== null && maxTempNumeric !== null && minTempNumeric > maxTempNumeric;
   const photoPageCount = Math.ceil(photos.length / 4);
   const visibleWeatherRows = showAllWeatherDays
     ? monthlyWeatherData.rows
@@ -1684,6 +2259,13 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
 
   return (
     <div className="pb-28 animate-in fade-in duration-300 relative">
+
+      {/* Firma Önerileri (Makine Sahibi Otomatik Tamamlama) */}
+      <datalist id="equipment-company-suggestions">
+        {companySuggestions.map(name => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
 
       {/* TOAST BİLDİRİMİ */}
       {toast.message && (
@@ -1750,7 +2332,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                 </label>
                 <button
                   onClick={handleExportDailyPDF}
-                  className="bg-red-50 text-red-600 hover:bg-red-100 hover:text-red-700 px-3 py-1.5 rounded-lg text-[11px] font-extrabold tracking-wide flex items-center gap-1.5 transition-colors border border-red-100 mr-0"
+                  className="bg-red-50 text-red-600 hover:bg-red-100 hover:text-red-700 px-3 py-1.5 rounded-lg text-[11px] font-extrabold tracking-wide flex items-center gap-1.5 transition-colors border border-red-100"
                   style={isClosed ? { marginRight: '86px' } : undefined}
                 >
                   <FileDown className="w-3.5 h-3.5" /> PDF AL
@@ -1782,59 +2364,109 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
             </div>
           </div>
 
-          {/* 1. HAVA DURUMU (EKSİ DERECE DESTEKLİ) */}
-          <div className="px-5 mt-4">
-            <h3 className="text-[11px] font-bold text-blue-700 uppercase tracking-widest mb-2 flex items-center gap-1.5">
+          {/* 1. HAVA DURUMU (EN DÜŞÜK & EN YÜKSEK + EKSİ DERECE DESTEKLİ) */}
+          <div className="px-5 mt-4 space-y-2.5">
+            <h3 className="text-[11px] font-bold text-blue-700 uppercase tracking-widest flex items-center gap-1.5">
               <CloudSun className="w-4 h-4" /> {t?.weather || 'Hava Durumu'}
             </h3>
-            <div className="flex gap-2.5">
-              <select
-                disabled={isClosed}
-                value={weather}
-                onChange={(e) => { isDirtyRef.current = true; setWeather(e.target.value); }}
-                className="flex-[1.6] min-w-0 bg-white border border-gray-200 rounded-xl px-3 py-3 text-sm font-semibold text-gray-700 shadow-sm disabled:opacity-60 focus:outline-none focus:border-blue-500"
-              >
-                {WEATHER_OPTIONS.map(opt => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
 
-              {/* Eksi derece girişini her mobil klavyede garantileyen +/- butonlu sıcaklık alanı */}
-              <div className={`flex-[1.1] min-w-[125px] flex items-center bg-white border rounded-xl shadow-sm overflow-hidden transition-colors ${
-                tempNumericVal !== null && tempNumericVal < 0
-                  ? 'border-blue-400 bg-blue-50/40'
-                  : 'border-gray-200'
+            <select
+              disabled={isClosed}
+              value={weather}
+              onChange={(e) => { isDirtyRef.current = true; setWeather(e.target.value); }}
+              className="w-full bg-white border border-gray-200 rounded-xl px-3.5 py-3 text-sm font-semibold text-gray-700 shadow-sm disabled:opacity-60 focus:outline-none focus:border-blue-500"
+            >
+              {WEATHER_OPTIONS.map(opt => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {/* En Düşük Sıcaklık */}
+              <div className={`bg-white border rounded-xl p-2 shadow-sm transition-colors ${
+                minTempNumeric !== null && minTempNumeric < 0 ? 'border-blue-400 bg-blue-50/30' : 'border-gray-200'
               } ${isClosed ? 'opacity-60' : ''}`}>
-                <button
-                  type="button"
-                  disabled={isClosed}
-                  onClick={toggleTemperatureSign}
-                  title="Artı / Eksi değiştir"
-                  className={`px-2.5 py-3 text-xs font-extrabold border-r transition-colors flex-shrink-0 ${
-                    temperature.startsWith('-')
-                      ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
-                  }`}
-                >
-                  +/-
-                </button>
-                <input
-                  disabled={isClosed}
-                  type="text"
-                  inputMode="decimal"
-                  value={temperature}
-                  onChange={(e) => {
-                    isDirtyRef.current = true;
-                    setTemperature(sanitizeTemperature(e.target.value));
-                  }}
-                  placeholder="-5"
-                  className={`w-full min-w-0 bg-transparent pl-2 pr-1 py-3 text-sm font-extrabold text-center focus:outline-none ${
-                    tempNumericVal !== null && tempNumericVal < 0 ? 'text-blue-700' : 'text-gray-800'
-                  }`}
-                />
-                <span className="pr-2.5 text-gray-400 font-bold text-xs flex-shrink-0">°C</span>
+                <label className="block text-[9.5px] font-extrabold text-blue-600 uppercase tracking-wider mb-1.5 px-0.5">
+                  En Düşük (°C)
+                </label>
+                <div className="flex items-center border border-gray-200 bg-gray-50/70 rounded-lg overflow-hidden">
+                  <button
+                    type="button"
+                    disabled={isClosed}
+                    onClick={() => toggleTempSign(setTempMin)}
+                    title="Artı / Eksi değiştir"
+                    className={`px-2 py-2 text-[11px] font-extrabold border-r transition-colors flex-shrink-0 ${
+                      tempMin.startsWith('-')
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'
+                    }`}
+                  >
+                    +/-
+                  </button>
+                  <input
+                    disabled={isClosed}
+                    type="text"
+                    inputMode="decimal"
+                    value={tempMin}
+                    onChange={(e) => {
+                      isDirtyRef.current = true;
+                      setTempMin(sanitizeTemperature(e.target.value));
+                    }}
+                    placeholder="-3"
+                    className={`w-full min-w-0 bg-transparent px-1 py-2 text-sm font-extrabold text-center focus:outline-none ${
+                      minTempNumeric !== null && minTempNumeric < 0 ? 'text-blue-700' : 'text-gray-800'
+                    }`}
+                  />
+                  <span className="pr-2 text-gray-400 font-bold text-[11px] flex-shrink-0">°C</span>
+                </div>
+              </div>
+
+              {/* En Yüksek Sıcaklık */}
+              <div className={`bg-white border rounded-xl p-2 shadow-sm transition-colors ${
+                maxTempNumeric !== null && maxTempNumeric < 0 ? 'border-blue-400 bg-blue-50/30' : 'border-gray-200'
+              } ${isClosed ? 'opacity-60' : ''}`}>
+                <label className="block text-[9.5px] font-extrabold text-orange-600 uppercase tracking-wider mb-1.5 px-0.5">
+                  En Yüksek (°C)
+                </label>
+                <div className="flex items-center border border-gray-200 bg-gray-50/70 rounded-lg overflow-hidden">
+                  <button
+                    type="button"
+                    disabled={isClosed}
+                    onClick={() => toggleTempSign(setTempMax)}
+                    title="Artı / Eksi değiştir"
+                    className={`px-2 py-2 text-[11px] font-extrabold border-r transition-colors flex-shrink-0 ${
+                      tempMax.startsWith('-')
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'
+                    }`}
+                  >
+                    +/-
+                  </button>
+                  <input
+                    disabled={isClosed}
+                    type="text"
+                    inputMode="decimal"
+                    value={tempMax}
+                    onChange={(e) => {
+                      isDirtyRef.current = true;
+                      setTempMax(sanitizeTemperature(e.target.value));
+                    }}
+                    placeholder="9"
+                    className={`w-full min-w-0 bg-transparent px-1 py-2 text-sm font-extrabold text-center focus:outline-none ${
+                      maxTempNumeric !== null && maxTempNumeric < 0 ? 'text-blue-700' : 'text-gray-800'
+                    }`}
+                  />
+                  <span className="pr-2 text-gray-400 font-bold text-[11px] flex-shrink-0">°C</span>
+                </div>
               </div>
             </div>
+
+            {hasTempRangeError && (
+              <p className="text-[11px] font-bold text-red-600 flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                En düşük sıcaklık en yüksek sıcaklıktan büyük olamaz.
+              </p>
+            )}
           </div>
 
           {/* 2. PUANTAJ (OTOMATİK GELEN KALICI FİRMA / EKİP LİSTESİ) */}
@@ -1891,7 +2523,6 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                 );
               })}
 
-              {/* Yeni Kalıcı Firma/Ekip Ekleme Alanı */}
               {!isClosed && (
                 <div className="flex gap-1.5 pt-2 border-t border-gray-100">
                   <input
@@ -1912,7 +2543,6 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                 </div>
               )}
 
-              {/* Arşivlenen (İşi Biten) Ekipleri Geri Yükleme */}
               {!isClosed && archivedPersonnelList.length > 0 && (
                 <div className="pt-1">
                   <button
@@ -1942,7 +2572,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
             </div>
           </div>
 
-          {/* 3. MAKİNE & EKİPMAN (OTOMATİK LİSTE + FAAL / ARIZALI / PASİF) */}
+          {/* 3. MAKİNE & EKİPMAN (OTOMATİK LİSTE + FİRMA BİLGİSİ + FAAL / ARIZALI / PASİF) */}
           <div className="px-5 mt-6">
             <div className="flex justify-between items-center mb-2">
               <h3 className="text-[11px] font-bold text-amber-600 uppercase tracking-widest flex items-center gap-1.5">
@@ -1963,14 +2593,16 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
             <div className="bg-white border border-gray-200 rounded-2xl p-3 shadow-sm space-y-2.5">
               {equipment.length === 0 && (
                 <p className="text-xs text-gray-400 text-center py-3 font-medium">
-                  Makine eklediğinizde kaldırana kadar her gün otomatik listelenir.
+                  Makine ve ait olduğu firmayı eklediğinizde her gün otomatik listelenir.
                 </p>
               )}
 
               {equipment.map((e) => {
                 const isFault = e.status === 'fault';
                 const isIdle = e.status === 'idle';
-                const isArchivedEq = archivedEquipmentNames.has(normalizeName(e.name));
+                const isArchivedEq = archivedEquipmentKeys.has(`${normalizeName(e.name)}||${normalizeName(e.company)}`);
+                const isEditingCompany = editingEqCompanyId === e.id;
+
                 return (
                   <div
                     key={e.id}
@@ -1982,15 +2614,72 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                           : 'bg-gray-50/70 border-gray-100'
                     }`}
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-start gap-2">
                       <div className="flex-1 min-w-0">
                         <p className="text-[13px] font-bold text-gray-800 truncate">{e.name || '-'}</p>
-                        {isArchivedEq && (
-                          <span className="inline-block text-[9px] font-bold text-gray-500 bg-gray-200 px-1.5 py-0.5 rounded mt-0.5">
-                            Arşiv
-                          </span>
+
+                        {/* Makinenin ait olduğu firma bilgisi (görüntüleme / satır içi düzenleme) */}
+                        {isEditingCompany ? (
+                          <div className="flex items-center gap-1 mt-1">
+                            <input
+                              autoFocus
+                              type="text"
+                              list="equipment-company-suggestions"
+                              value={editingEqCompanyValue}
+                              onChange={(evt) => setEditingEqCompanyValue(evt.target.value)}
+                              onKeyDown={(evt) => {
+                                if (evt.key === 'Enter') { evt.preventDefault(); saveEquipmentCompany(e); }
+                                if (evt.key === 'Escape') { setEditingEqCompanyId(null); setEditingEqCompanyValue(''); }
+                              }}
+                              placeholder="Firma adı..."
+                              className="flex-1 min-w-0 bg-white border border-amber-400 rounded-md px-2 py-1 text-[11px] font-semibold text-gray-800 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => saveEquipmentCompany(e)}
+                              className="p-1 bg-amber-500 text-white rounded-md hover:bg-amber-600"
+                              aria-label="Kaydet"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setEditingEqCompanyId(null); setEditingEqCompanyValue(''); }}
+                              className="p-1 bg-gray-200 text-gray-600 rounded-md hover:bg-gray-300"
+                              aria-label="İptal"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center flex-wrap gap-1.5 mt-1">
+                            <button
+                              type="button"
+                              disabled={isClosed}
+                              onClick={() => {
+                                setEditingEqCompanyId(e.id);
+                                setEditingEqCompanyValue(e.company || '');
+                              }}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                                e.company
+                                  ? 'bg-white text-gray-600 border-gray-200 hover:border-amber-300 hover:text-amber-700'
+                                  : 'bg-amber-50/60 text-amber-700 border-dashed border-amber-300 hover:bg-amber-50'
+                              } disabled:cursor-default`}
+                              title={!isClosed ? 'Firma bilgisini düzenle' : undefined}
+                            >
+                              <Building2 className="w-2.5 h-2.5 flex-shrink-0" />
+                              <span className="truncate max-w-[130px]">{e.company || 'Firma ekle'}</span>
+                              {!isClosed && <Edit3 className="w-2.5 h-2.5 opacity-60" />}
+                            </button>
+                            {isArchivedEq && (
+                              <span className="inline-block text-[9px] font-bold text-gray-500 bg-gray-200 px-1.5 py-0.5 rounded">
+                                Arşiv
+                              </span>
+                            )}
+                          </div>
                         )}
                       </div>
+
                       <div className="flex items-center gap-1 flex-shrink-0">
                         <span className="text-[9px] font-bold text-gray-400 uppercase">Adet</span>
                         <input
@@ -2015,7 +2704,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                       )}
                     </div>
 
-                    {/* Durum Seçimi: Faal / Arızalı / Pasif */}
+                    {/* Durum Seçimi */}
                     <div className="grid grid-cols-3 gap-1.5">
                       <button
                         type="button"
@@ -2055,7 +2744,6 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                       </button>
                     </div>
 
-                    {/* Arızalı ise Arıza Bilgisi Alanı */}
                     {isFault && (
                       <div className="pt-0.5">
                         <input
@@ -2072,28 +2760,37 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                 );
               })}
 
-              {/* Yeni Kalıcı Makine Ekleme */}
+              {/* Yeni Kalıcı Makine + Firma Ekleme Alanı */}
               {!isClosed && (
-                <div className="flex gap-1.5 pt-2 border-t border-gray-100">
+                <div className="space-y-1.5 pt-2 border-t border-gray-100">
                   <input
                     type="text"
                     value={newEquipmentName}
                     onChange={(e) => setNewEquipmentName(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddMasterEquipment(); } }}
                     placeholder="Yeni makine / ekipman adı..."
-                    className="flex-1 min-w-0 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-semibold text-gray-800 focus:outline-none focus:border-amber-500"
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-semibold text-gray-800 focus:outline-none focus:border-amber-500"
                   />
-                  <button
-                    type="button"
-                    onClick={handleAddMasterEquipment}
-                    className="bg-amber-500 hover:bg-amber-600 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1 active:scale-95 transition-all flex-shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Ekle
-                  </button>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      list="equipment-company-suggestions"
+                      value={newEquipmentCompany}
+                      onChange={(e) => setNewEquipmentCompany(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddMasterEquipment(); } }}
+                      placeholder="Ait olduğu firma (opsiyonel)"
+                      className="flex-1 min-w-0 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-semibold text-gray-800 focus:outline-none focus:border-amber-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddMasterEquipment}
+                      className="bg-amber-500 hover:bg-amber-600 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1 active:scale-95 transition-all flex-shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Ekle
+                    </button>
+                  </div>
                 </div>
               )}
 
-              {/* Arşivlenen Makineleri Geri Yükleme */}
               {!isClosed && archivedEquipmentList.length > 0 && (
                 <div className="pt-1">
                   <button
@@ -2113,7 +2810,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                           onClick={() => handleRestoreEquipment(item)}
                           className="inline-flex items-center gap-1 bg-gray-100 hover:bg-amber-50 hover:text-amber-700 hover:border-amber-200 border border-gray-200 px-2.5 py-1 rounded-lg text-[10px] font-bold text-gray-600 transition-colors"
                         >
-                          <RotateCcw className="w-3 h-3" /> {item.name}
+                          <RotateCcw className="w-3 h-3" /> {item.name}{item.company ? ` (${item.company})` : ''}
                         </button>
                       ))}
                     </div>
@@ -2123,13 +2820,133 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
             </div>
           </div>
 
-          {/* 4. GÜNÜN İMALATLARI (DİSİPLİN BAZINDA: İNŞAAT / ELEKTRİK / MEKANİK) */}
+          {/* 4. GÜNLÜK DÖKÜLEN BETON (SINIFINA GÖRE) */}
+          <div className="px-5 mt-6">
+            <div className="flex justify-between items-center mb-2">
+              <h3 className="text-[11px] font-bold text-slate-700 uppercase tracking-widest flex items-center gap-1.5">
+                <Layers className="w-4 h-4" /> Günlük Dökülen Beton
+              </h3>
+              <span className="text-[10px] bg-slate-200/80 text-slate-800 px-2.5 py-0.5 rounded-md font-extrabold">
+                Bugün: {formatVolume(dailyConcreteSummary.total)} m³
+              </span>
+            </div>
+
+            <div className="bg-white border border-gray-200 rounded-2xl p-3 shadow-sm space-y-2.5">
+              {concrete.length === 0 ? (
+                <p className="text-xs text-gray-400 text-center py-2.5 font-medium">
+                  Bu gün için henüz beton dökümü eklenmedi.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {concrete.map(row => (
+                    <div key={row.id} className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-2 pl-2.5">
+                      <span className="bg-slate-800 text-white text-[10px] font-extrabold px-2 py-1 rounded-lg flex-shrink-0">
+                        {row.grade}
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-extrabold text-slate-900">
+                          {formatVolume(parseVolume(row.volume))} m³
+                        </p>
+                        {row.location && (
+                          <p className="text-[10px] font-semibold text-gray-500 truncate">{row.location}</p>
+                        )}
+                      </div>
+                      {!isClosed && (
+                        <button
+                          type="button"
+                          onClick={() => removeConcreteRow(row.id)}
+                          className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors flex-shrink-0"
+                          aria-label="Sil"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Yeni Beton Döküm Satırı Ekleme */}
+              {!isClosed && (
+                <div className="space-y-1.5 pt-2 border-t border-gray-100">
+                  <div className="flex gap-1.5">
+                    <select
+                      value={newConcreteGrade}
+                      onChange={(e) => setNewConcreteGrade(e.target.value)}
+                      className="flex-[1.2] min-w-0 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-2.5 text-xs font-bold text-gray-800 focus:outline-none focus:border-slate-500"
+                    >
+                      {CONCRETE_CLASSES.map(cls => (
+                        <option key={cls} value={cls}>{cls}</option>
+                      ))}
+                      <option value="OTHER">Diğer (Özel Sınıf)...</option>
+                    </select>
+                    <div className="flex-1 min-w-[95px] flex items-center bg-gray-50 border border-gray-200 rounded-xl overflow-hidden focus-within:border-slate-500">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={newConcreteVolume}
+                        onChange={(e) => setNewConcreteVolume(sanitizeVolume(e.target.value))}
+                        placeholder="Miktar"
+                        className="w-full min-w-0 bg-transparent pl-2.5 pr-1 py-2.5 text-xs font-extrabold text-gray-900 focus:outline-none text-right"
+                      />
+                      <span className="pr-2.5 text-[10px] font-bold text-gray-400 flex-shrink-0">m³</span>
+                    </div>
+                  </div>
+
+                  {newConcreteGrade === 'OTHER' && (
+                    <input
+                      type="text"
+                      value={customConcreteGrade}
+                      onChange={(e) => setCustomConcreteGrade(e.target.value)}
+                      placeholder="Özel beton sınıfı (örn. C30/37 Brüt)"
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs font-semibold text-gray-800 focus:outline-none focus:border-slate-500"
+                    />
+                  )}
+
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={newConcreteLocation}
+                      onChange={(e) => setNewConcreteLocation(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddConcreteRow(); } }}
+                      placeholder="Döküm yeri / eleman (opsiyonel)"
+                      className="flex-1 min-w-0 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-semibold text-gray-800 focus:outline-none focus:border-slate-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddConcreteRow}
+                      className="bg-slate-800 hover:bg-slate-900 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1 active:scale-95 transition-all flex-shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Ekle
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Hızlı Aylık & Proje Toplam Özeti */}
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-100">
+                <div className="bg-slate-50 border border-slate-200/70 rounded-xl px-2.5 py-2 text-center">
+                  <p className="text-[9px] font-bold text-gray-500 uppercase tracking-wider">Bu Ay Toplam</p>
+                  <p className="text-xs font-black text-slate-800 mt-0.5">{formatVolume(dailyConcreteSummary.liveMonthTotal)} m³</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setSelectedMonth(selectedDate.slice(0, 7)); setMonthlyTab('concrete'); setViewMode('monthly'); }}
+                  className="bg-blue-50 border border-blue-200/80 rounded-xl px-2.5 py-2 text-center hover:bg-blue-100 transition-colors"
+                >
+                  <p className="text-[9px] font-bold text-blue-600 uppercase tracking-wider">Proje Toplamı ↗</p>
+                  <p className="text-xs font-black text-blue-900 mt-0.5">{formatVolume(dailyConcreteSummary.liveProjectTotal)} m³</p>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* 5. GÜNÜN İMALATLARI (DİSİPLİN BAZINDA: İNŞAAT / ELEKTRİK / MEKANİK) */}
           <div className="px-5 mt-6 space-y-3">
             <h3 className="text-[11px] font-bold text-gray-600 uppercase tracking-widest flex items-center gap-1.5">
               <FileText className="w-4 h-4" /> Günün İmalatları (Disiplin Bazında)
             </h3>
 
-            {/* Hızlı Disiplin Filtresi */}
             <div className="flex gap-1.5 overflow-x-auto pb-1">
               {[
                 { key: 'all', label: 'Tümü', hasDot: false },
@@ -2215,14 +3032,14 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
             )}
           </div>
 
-          {/* 5. GÜNLÜK RAPOR FOTOĞRAFLARI (GALERİDEN EKLE / A4'TE 4 FOTO) */}
+          {/* 6. GÜNLÜK RAPOR FOTOĞRAFLARI (GALERİDEN EKLE / A4'TE 4 FOTO) */}
           <div className="px-5 mt-6">
             <div className="flex justify-between items-center mb-2">
               <h3 className="text-[11px] font-bold text-indigo-700 uppercase tracking-widest flex items-center gap-1.5">
                 <ImageIcon className="w-4 h-4" /> Rapor Fotoğrafları
               </h3>
               <span className="text-[10px] bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-md font-bold">
-                {photos.length} Foto {photoPageCount > 0 ? `• ${photoPageCount} A4` : ''}
+                {photos.length} Foto {photoPageCount > 0 ? `• ${photoPageCount} Ek Sayfa` : ''}
               </span>
             </div>
 
@@ -2253,9 +3070,6 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                       </>
                     )}
                   </button>
-                  <p className="text-[10px] text-gray-400 font-medium text-center">
-                    PDF çıktısında her A4 sayfasına 4 fotoğraf (2×2) otomatik yerleştirilir.
-                  </p>
                 </>
               )}
 
@@ -2347,7 +3161,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
       )}
 
       {/* =========================================
-          GÖRÜNÜM 2: AYLIK RAPORLAR (HAVA DURUMU & PUANTAJ)
+          GÖRÜNÜM 2: AYLIK RAPORLAR (HAVA DURUMU / PUANTAJ / BETON)
           ========================================= */}
       {viewMode === 'monthly' && (
         <div className="px-5 pt-4 space-y-4">
@@ -2374,27 +3188,37 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
               </button>
             </div>
 
-            {/* ALT SEKME: HAVA DURUMU / PUANTAJ */}
-            <div className="grid grid-cols-2 gap-2">
+            {/* ALT SEKME: HAVA DURUMU / PUANTAJ / BETON */}
+            <div className="grid grid-cols-3 gap-1.5">
               <button
                 onClick={() => setMonthlyTab('weather')}
-                className={`py-2.5 rounded-xl text-xs font-extrabold border flex items-center justify-center gap-1.5 transition-all ${
+                className={`py-2.5 px-1 rounded-xl text-[11px] font-extrabold border flex items-center justify-center gap-1 transition-all ${
                   monthlyTab === 'weather'
                     ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
                     : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
                 }`}
               >
-                <CloudSun className="w-4 h-4" /> Hava Durumu
+                <CloudSun className="w-3.5 h-3.5 flex-shrink-0" /> Hava
               </button>
               <button
                 onClick={() => setMonthlyTab('personnel')}
-                className={`py-2.5 rounded-xl text-xs font-extrabold border flex items-center justify-center gap-1.5 transition-all ${
+                className={`py-2.5 px-1 rounded-xl text-[11px] font-extrabold border flex items-center justify-center gap-1 transition-all ${
                   monthlyTab === 'personnel'
                     ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                     : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
                 }`}
               >
-                <Users className="w-4 h-4" /> Puantaj
+                <Users className="w-3.5 h-3.5 flex-shrink-0" /> Puantaj
+              </button>
+              <button
+                onClick={() => setMonthlyTab('concrete')}
+                className={`py-2.5 px-1 rounded-xl text-[11px] font-extrabold border flex items-center justify-center gap-1 transition-all ${
+                  monthlyTab === 'concrete'
+                    ? 'bg-slate-800 text-white border-slate-800 shadow-sm'
+                    : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5 flex-shrink-0" /> Beton
               </button>
             </div>
           </div>
@@ -2412,16 +3236,20 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                 </div>
                 <div className="bg-white p-3.5 rounded-2xl border border-gray-200 shadow-sm">
                   <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider flex items-center gap-1">
-                    <Thermometer className="w-3 h-3" /> Ort. Sıcaklık
+                    <Thermometer className="w-3 h-3" /> Ort. Min / Max
                   </p>
-                  <p className={`text-xl font-black mt-0.5 ${monthlyWeatherData.avgTemp !== null && monthlyWeatherData.avgTemp < 0 ? 'text-blue-700' : 'text-gray-900'}`}>
-                    {monthlyWeatherData.avgTemp !== null ? `${monthlyWeatherData.avgTemp.toFixed(1)} °C` : '-'}
+                  <p className="text-base font-black text-gray-900 mt-1">
+                    {monthlyWeatherData.avgMinTemp !== null ? `${monthlyWeatherData.avgMinTemp.toFixed(1)}°` : '-'}
+                    <span className="text-gray-300 font-bold"> / </span>
+                    {monthlyWeatherData.avgMaxTemp !== null ? `${monthlyWeatherData.avgMaxTemp.toFixed(1)}°` : '-'}
                   </p>
                 </div>
                 <div className="bg-blue-50/70 p-3.5 rounded-2xl border border-blue-100">
                   <p className="text-[10px] font-bold text-blue-600 uppercase tracking-wider">En Düşük / Yüksek</p>
                   <p className="text-base font-black text-blue-900 mt-1">
-                    {monthlyWeatherData.minTemp !== null ? `${monthlyWeatherData.minTemp}° / ${monthlyWeatherData.maxTemp}°` : '-'}
+                    {monthlyWeatherData.lowestTemp !== null ? `${monthlyWeatherData.lowestTemp}°` : '-'}
+                    {' / '}
+                    {monthlyWeatherData.highestTemp !== null ? `${monthlyWeatherData.highestTemp}°` : '-'}
                   </p>
                 </div>
                 <div className="bg-white p-3.5 rounded-2xl border border-gray-200 shadow-sm">
@@ -2462,30 +3290,35 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                       <div
                         key={r.dateStr}
                         onClick={() => { setSelectedDate(r.dateStr); setViewMode('daily'); }}
-                        className="px-3.5 py-2.5 flex items-center justify-between cursor-pointer hover:bg-blue-50/40 transition-colors"
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer hover:bg-blue-50/40 transition-colors"
                       >
-                        <div>
-                          <p className="text-xs font-extrabold text-gray-800">{formatDisplayDate(r.dateStr)}</p>
-                          <p className="text-[10px] font-semibold text-gray-400">{r.weekdayShort}</p>
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold text-gray-800 truncate">{formatDisplayDate(r.dateStr)}</p>
+                          <p className="text-[10px] font-semibold text-gray-400">
+                            {r.weekdayShort}{r.hasReport ? ` • ${getWeatherEmoji(r.weather)} ${r.weather}` : ''}
+                          </p>
                         </div>
-                        <div className="flex items-center gap-2.5">
-                          {r.hasReport ? (
-                            <>
-                              <span className="text-xs font-bold text-gray-700">
-                                {getWeatherEmoji(r.weather)} {r.weather}
-                              </span>
-                              <span className={`min-w-[54px] text-center px-2 py-1 rounded-lg text-xs font-extrabold ${
-                                r.tempNum !== null && r.tempNum < 0
-                                  ? 'bg-blue-100 text-blue-800'
-                                  : 'bg-gray-100 text-gray-800'
-                              }`}>
-                                {r.tempNum !== null ? `${r.temperatureStr.replace(',', '.')}°C` : '-'}
-                              </span>
-                            </>
-                          ) : (
-                            <span className="text-[11px] font-semibold text-gray-300">Kayıt yok</span>
-                          )}
-                        </div>
+                        {r.hasReport ? (
+                          <div className="flex items-center gap-1 flex-shrink-0">
+                            <span className={`px-2 py-1 rounded-lg text-[11px] font-extrabold ${
+                              r.minNum !== null && r.minNum < 0
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-gray-100 text-gray-700'
+                            }`}>
+                              {r.minNum !== null ? `${r.minStr}°` : '-'}
+                            </span>
+                            <span className="text-gray-300 text-xs font-bold">/</span>
+                            <span className={`px-2 py-1 rounded-lg text-[11px] font-extrabold ${
+                              r.maxNum !== null && r.maxNum < 0
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-orange-50 text-orange-700'
+                            }`}>
+                              {r.maxNum !== null ? `${r.maxStr}°` : '-'}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] font-semibold text-gray-300 flex-shrink-0">Kayıt yok</span>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -2527,7 +3360,6 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                 <FileDown className="w-4 h-4" /> AYLIK PUANTAJ PDF AL (A4 YATAY)
               </button>
 
-              {/* Firma Bazlı Özet Kartlar */}
               <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-sm">
                 <div className="px-3.5 py-2.5 bg-gray-50 border-b border-gray-200">
                   <span className="text-[11px] font-extrabold text-gray-700 uppercase tracking-wider">
@@ -2564,7 +3396,6 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
                 )}
               </div>
 
-              {/* Yatay Kaydırılabilir Günlük Matris Önizleme */}
               {monthlyPersonnelData.companies.length > 0 && (
                 <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-sm">
                   <div className="px-3.5 py-2 bg-gray-50 border-b border-gray-200 flex justify-between items-center">
@@ -2638,6 +3469,133 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
               )}
             </div>
           )}
+
+          {/* --- AYLIK VE KÜMÜLATİF BETON RAPORU --- */}
+          {monthlyTab === 'concrete' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="bg-white p-3.5 rounded-2xl border border-gray-200 shadow-sm">
+                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Seçili Ay Toplamı</p>
+                  <p className="text-xl font-black text-slate-900 mt-0.5">
+                    {formatVolume(monthlyConcreteData.monthlyTotal)}
+                    <span className="text-xs font-bold text-gray-400"> m³</span>
+                  </p>
+                </div>
+                <div className="bg-slate-800 p-3.5 rounded-2xl border border-slate-700 shadow-sm text-white">
+                  <p className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">Proje Toplamı</p>
+                  <p className="text-xl font-black mt-0.5">
+                    {formatVolume(monthlyConcreteData.grandTotalAll)}
+                    <span className="text-xs font-bold text-slate-300"> m³</span>
+                  </p>
+                </div>
+                <div className="bg-white p-3.5 rounded-2xl border border-gray-200 shadow-sm">
+                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Aylık Döküm Günü</p>
+                  <p className="text-lg font-black text-gray-900 mt-0.5">{monthlyConcreteData.monthlyPourDays} gün</p>
+                </div>
+                <div className="bg-white p-3.5 rounded-2xl border border-gray-200 shadow-sm">
+                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Beton Sınıfı</p>
+                  <p className="text-lg font-black text-gray-900 mt-0.5">{monthlyConcreteData.classes.length} çeşit</p>
+                </div>
+              </div>
+
+              <button
+                onClick={handleExportMonthlyConcretePDF}
+                className="w-full bg-red-600 hover:bg-red-700 text-white py-3.5 rounded-2xl font-extrabold text-xs tracking-wide shadow-md flex items-center justify-center gap-2 active:scale-95 transition-all"
+              >
+                <FileDown className="w-4 h-4" /> AYLIK & TOPLAM BETON PDF AL (A4)
+              </button>
+
+              {/* Sınıf Bazlı Özet (Aylık ve Proje Geneli) */}
+              <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-sm">
+                <div className="px-3.5 py-2.5 bg-gray-50 border-b border-gray-200 flex justify-between items-center">
+                  <span className="text-[11px] font-extrabold text-gray-700 uppercase tracking-wider">
+                    Sınıf Bazında (Aylık / Toplam)
+                  </span>
+                </div>
+
+                {monthlyConcreteData.classes.length === 0 ? (
+                  <p className="text-xs text-gray-400 text-center py-8 font-medium">
+                    Henüz kayıtlı beton döküm verisi bulunamadı.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-gray-100">
+                    {monthlyConcreteData.classes.map(c => (
+                      <div key={c.key} className="px-3.5 py-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="bg-slate-800 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg">
+                              {c.label}
+                            </span>
+                            <span className="text-[10px] font-bold text-gray-400">
+                              %{c.sharePercent.toLocaleString('tr-TR', { maximumFractionDigits: 1 })}
+                            </span>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-xs font-black text-slate-900">
+                              Toplam: {formatVolume(c.total)} m³
+                            </p>
+                            <p className="text-[10px] font-bold text-blue-600">
+                              Bu ay: {formatVolume(c.monthly)} m³
+                            </p>
+                          </div>
+                        </div>
+                        <div className="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-slate-700 rounded-full transition-all duration-300"
+                            style={{ width: `${Math.min(100, c.sharePercent)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Seçili Ay Günlük Döküm Detayı */}
+              <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-sm">
+                <div className="px-3.5 py-2.5 bg-gray-50 border-b border-gray-200">
+                  <span className="text-[11px] font-extrabold text-gray-700 uppercase tracking-wider">
+                    {formatMonthLabel(selectedMonth)} Günlük Dökümleri
+                  </span>
+                </div>
+                {monthlyConcreteData.monthlyDailyList.length === 0 ? (
+                  <p className="text-xs text-gray-400 text-center py-6 font-medium">
+                    Seçili ayda beton döküm kaydı yok.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-gray-100">
+                    {monthlyConcreteData.monthlyDailyList.map(dayBlock => (
+                      <div
+                        key={dayBlock.date}
+                        onClick={() => { setSelectedDate(dayBlock.date); setViewMode('daily'); }}
+                        className="px-3.5 py-3 space-y-1.5 cursor-pointer hover:bg-blue-50/40 transition-colors"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-extrabold text-gray-900">
+                            {formatDisplayDate(dayBlock.date)}
+                          </span>
+                          <span className="text-xs font-black text-slate-800 bg-slate-100 px-2 py-0.5 rounded-md">
+                            {formatVolume(dayBlock.dayTotal)} m³
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {dayBlock.items.map(it => (
+                            <span
+                              key={it.id}
+                              className="inline-flex items-center gap-1 bg-white border border-gray-200 rounded-lg px-2 py-0.5 text-[10px] font-bold text-gray-700"
+                            >
+                              <strong className="text-slate-900">{it.grade}:</strong> {formatVolume(it.volume)} m³
+                              {it.location ? <span className="text-gray-400 font-medium">• {it.location}</span> : null}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -2666,7 +3624,7 @@ export default function DailyReportModule({ activeProject, appId, user, db, isOf
         </div>
       )}
 
-      {/* ÖZEL ONAY MODALI (window.confirm yerine) */}
+      {/* ÖZEL ONAY MODALI */}
       {confirmModal && (
         <div className="fixed inset-0 bg-gray-900/75 backdrop-blur-sm z-[75] flex items-center justify-center p-5 animate-in fade-in duration-150">
           <div className="bg-white rounded-3xl w-full max-w-xs p-6 shadow-2xl border border-gray-100">
